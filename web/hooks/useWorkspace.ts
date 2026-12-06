@@ -29,6 +29,8 @@ import {
 } from '@/services/syncService';
 import { WorkspaceState } from '@/types/workspace';
 
+let redirectResultPromise: Promise<import('firebase/auth').UserCredential | null> | null = null;
+
 export function useWorkspace() {
   const configured = useMemo(() => isFirebaseConfigured(), []);
   const [user, setUser] = useState<User | null>(null);
@@ -50,7 +52,11 @@ export function useWorkspace() {
 
     const auth = getFirebaseAuth();
 
-    getRedirectResult(auth)
+    if (!redirectResultPromise) {
+      redirectResultPromise = getRedirectResult(auth);
+    }
+
+    redirectResultPromise
       .then(async (result) => {
         if (!result) return;
         const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -148,7 +154,9 @@ export function useWorkspace() {
       if (code === 'auth/popup-blocked') {
         const auth = getFirebaseAuth();
         const provider = createGoogleAuthProvider(true);
-        await signInWithRedirect(auth, provider);
+        setTimeout(() => {
+          void signInWithRedirect(auth, provider);
+        }, 0);
         return;
       }
       const message =
@@ -185,7 +193,9 @@ export function useWorkspace() {
       if (code === 'auth/popup-blocked') {
         const auth = getFirebaseAuth();
         const provider = createGoogleAuthProvider(true);
-        await signInWithRedirect(auth, provider);
+        setTimeout(() => {
+          void signInWithRedirect(auth, provider);
+        }, 0);
         return;
       }
       const message =
