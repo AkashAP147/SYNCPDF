@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { DRIVE_ACCESS_COOKIE, DRIVE_REFRESH_COOKIE } from '@/lib/drive-server';
+import { getFirebaseAdminApp } from '@/lib/firebase-admin';
 
 export async function GET(req: Request) {
   const { searchParams, origin } = new URL(req.url);
@@ -9,7 +10,9 @@ export async function GET(req: Request) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
 
   if (error || !code) {
-    return NextResponse.redirect(`${appUrl}/?drive_error=${encodeURIComponent(error || 'access_denied')}`);
+    return NextResponse.redirect(
+      `${appUrl}/?drive_error=${encodeURIComponent(error || 'access_denied')}`
+    );
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -67,5 +70,48 @@ export async function GET(req: Request) {
     });
   }
 
-  return NextResponse.redirect(`${appUrl}/?drive_connected=1`);
+  // Mint a Firebase Custom Token so browsers with popups/3rd-party cookies
+  // blocked can sign in seamlessly without a popup.
+  let hashFragment = '';
+  const adminApp = getFirebaseAdminApp();
+  if (adminApp) {
+    try {
+      const userInfoRes = await fetch(
+        'https://www.googleapis.com/oauth2/v3/userinfo',
+        {
+          headers: { Authorization: `Bearer ${data.access_token}` },
+          cache: 'no-store',
+        }
+      );
+      if (userInfoRes.ok) {
+        const profile = (await userInfoRes.json()) as {
+          email?: string;
+          name?: string;
+          picture?: string;
+        };
+        if (profile.email) {
+          const adminAuth = adminApp.auth();
+          let uid: string;
+          try {
+            const existing = await adminAuth.getUserByEmail(profile.email);
+            uid = existing.uid;
+          } catch {
+            const created = await adminAuth.createUser({
+              email: profile.email,
+              displayName: profile.name || profile.email,
+              photoURL: profile.picture,
+              emailVerified: true,
+            });
+            uid = created.uid;
+          }
+          const customToken = await adminAuth.createCustomToken(uid);
+          hashFragment = `#ft=${encodeURIComponent(customToken)}`;
+        }
+      }
+    } catch (err) {
+      console.error('Failed to mint Firebase custom token:', err);
+    }
+  }
+
+  return NextResponse.redirect(`${appUrl}/?drive_connected=1${hashFragment}`);
 }

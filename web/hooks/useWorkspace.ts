@@ -6,6 +6,7 @@ import {
   User,
   getRedirectResult,
   onAuthStateChanged,
+  signInWithCustomToken,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -51,6 +52,17 @@ export function useWorkspace() {
     }
 
     const auth = getFirebaseAuth();
+
+    // Complete popup-free server OAuth sign-in if #ft=<customToken> is present
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#ft=')) {
+      const token = decodeURIComponent(window.location.hash.slice(4));
+      window.history.replaceState(null, '', window.location.pathname);
+      signInWithCustomToken(auth, token).catch((err) => {
+        setAuthError(
+          err instanceof Error ? err.message : 'Custom token sign-in failed.'
+        );
+      });
+    }
 
     if (!redirectResultPromise) {
       redirectResultPromise = getRedirectResult(auth);
@@ -152,6 +164,14 @@ export function useWorkspace() {
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-blocked') {
+        const urlRes = await fetch('/api/auth/google/url');
+        if (urlRes.ok) {
+          const data = (await urlRes.json()) as { configured?: boolean; url?: string };
+          if (data.configured && data.url) {
+            window.location.href = data.url;
+            return;
+          }
+        }
         setAuthError(
           'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
         );
