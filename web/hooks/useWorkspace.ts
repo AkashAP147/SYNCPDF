@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   User,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -47,6 +49,27 @@ export function useWorkspace() {
     }
 
     const auth = getFirebaseAuth();
+
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!result) return;
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          saveClientDriveToken(credential.accessToken);
+          setDriveConnected(true);
+          setDriveEmail(result.user.email || null);
+        }
+        await ensureUserAndWorkspace(
+          result.user,
+          result.user.providerData[0]?.uid || result.user.uid
+        );
+      })
+      .catch((err) => {
+        const message =
+          err instanceof Error ? err.message : 'Google redirect sign-in failed.';
+        setAuthError(message);
+      });
+
     const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthLoading(false);
@@ -121,6 +144,13 @@ export function useWorkspace() {
         result.user.providerData[0]?.uid || result.user.uid
       );
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-blocked') {
+        const auth = getFirebaseAuth();
+        const provider = createGoogleAuthProvider(true);
+        await signInWithRedirect(auth, provider);
+        return;
+      }
       const message =
         err instanceof Error ? err.message : 'Google sign-in failed.';
       setAuthError(message);
@@ -151,6 +181,13 @@ export function useWorkspace() {
         setDriveEmail(result.user.email || null);
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-blocked') {
+        const auth = getFirebaseAuth();
+        const provider = createGoogleAuthProvider(true);
+        await signInWithRedirect(auth, provider);
+        return;
+      }
       const message =
         err instanceof Error ? err.message : 'Failed to reconnect Google Drive.';
       setAuthError(message);
