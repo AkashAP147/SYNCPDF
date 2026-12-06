@@ -152,11 +152,9 @@ export function useWorkspace() {
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-blocked') {
-        const auth = getFirebaseAuth();
-        const provider = createGoogleAuthProvider(true);
-        setTimeout(() => {
-          void signInWithRedirect(auth, provider);
-        }, 0);
+        setAuthError(
+          'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.'
+        );
         return;
       }
       const message =
