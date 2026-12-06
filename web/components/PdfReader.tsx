@@ -1,0 +1,1052 @@
+'use client';
+
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Minimize2,
+  Search,
+  Bookmark as BookmarkIcon,
+  Highlighter,
+  StickyNote,
+  Download,
+  ExternalLink,
+  AlertTriangle,
+  RefreshCw,
+  Loader2,
+  Columns2,
+  Scan,
+  Trash2,
+  ScrollText,
+  File as FileIcon,
+} from 'lucide-react';
+import {
+  Annotation,
+  Bookmark,
+  FitMode,
+  ReadingProgress,
+  WorkspaceDocument,
+} from '@/types/workspace';
+import {
+  checkDriveFileAccess,
+  getDriveAuthHeadersForPdfJs,
+} from '@/services/driveClient';
+import { getCachedPdfBytes, setCachedPdfBytes } from '@/lib/pdfCache';
+import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
+import { PdfPageView } from './PdfPageView';
+
+interface PdfReaderProps {
+  user: User;
+  document: WorkspaceDocument;
+  initialProgress?: ReadingProgress;
+  bookmarks: Bookmark[];
+  annotations: Annotation[];
+  onSaveProgress: (progress: Omit<ReadingProgress, 'deviceId'>) => void;
+  onAddBookmark: (page: number, title: string) => void;
+  onDeleteBookmark: (bookmarkId: string) => void;
+  onAddAnnotation: (input: {
+    page: number;
+    type: 'highlight' | 'note';
+    text: string;
+    note: string;
+    color: string;
+    rects: Array<{ x: number; y: number; width: number; height: number }>;
+  }) => void;
+  onDeleteAnnotation: (annotationId: string) => void;
+  onReconnectDrive: () => Promise<void>;
+  onRemoveDocument: () => void;
+}
+
+type PdfDocumentProxy = import('pdfjs-dist').PDFDocumentProxy;
+
+export function PdfReader({
+  user,
+  document: doc,
+  initialProgress,
+  bookmarks,
+  annotations,
+  onSaveProgress,
+  onAddBookmark,
+  onDeleteBookmark,
+  onAddAnnotation,
+  onDeleteAnnotation,
+  onReconnectDrive,
+  onRemoveDocument,
+}: PdfReaderProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const programmaticScrollRef = useRef(false);
+  const zoomingLockRef = useRef(false);
+  const zoomingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const effectiveScaleRef = useRef(1.15);
+
+  const [pdfDoc, setPdfDoc] = useState<PdfDocumentProxy | null>(null);
+  const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({
+    width: 612,
+    height: 792,
+  });
+  const [containerSize, setContainerSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 900, height: 700 });
+
+  const [status, setStatus] = useState<'checking' | 'loading' | 'ready' | 'error'>(
+    'checking'
+  );
+  const [errorInfo, setErrorInfo] = useState<{
+    message: string;
+    code?: string;
+  } | null>(null);
+
+  const [numPages, setNumPages] = useState(initialProgress?.totalPages || 0);
+  const [page, setPage] = useState(initialProgress?.page || 1);
+  const [pageInput, setPageInput] = useState(String(initialProgress?.page || 1));
+  const [zoom, setZoom] = useState(initialProgress?.zoom || 1.15);
+  const [fitMode, setFitMode] = useState<FitMode>(() => {
+    if (initialProgress?.fitMode) return initialProgress.fitMode;
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return 'width';
+    return 'custom';
+  });
+  const [scrollMode, setScrollMode] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Search inside PDF
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searching, setSearching] = useState(false);
+
+  // Annotation / Note creation
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteType, setNoteType] = useState<'highlight' | 'note'>('note');
+  const [noteText, setNoteText] = useState('');
+  const [noteComment, setNoteComment] = useState('');
+
+  // Track container dimensions for Fit-to-Width / Fit-to-Page
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      setContainerSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Sync incoming remote progress if it is newer than our last local update
+  const lastLocalUpdateRef = useRef<number>(initialProgress?.updatedAt ?? 0);
+  useEffect(() => {
+    if (!initialProgress) return;
+    if (initialProgress.updatedAt > lastLocalUpdateRef.current) {
+      lastLocalUpdateRef.current = initialProgress.updatedAt;
+      setPage(initialProgress.page);
+      setPageInput(String(initialProgress.page));
+      setZoom(initialProgress.zoom);
+      setFitMode(initialProgress.fitMode);
+      if (scrollMode) {
+        const el = pageRefs.current.get(initialProgress.page);
+        if (el) {
+          programmaticScrollRef.current = true;
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setTimeout(() => {
+            programmaticScrollRef.current = false;
+          }, 500);
+        }
+      }
+    }
+  }, [initialProgress, scrollMode]);
+
+  const { debounced: debouncedSave, flush: flushSave } = useDebouncedCallback(
+    (next: Omit<ReadingProgress, 'deviceId'>) => {
+      onSaveProgress(next);
+    },
+    600
+  );
+
+  const queueProgressSave = useCallback(
+    (nextPage: number, nextZoom: number, nextFitMode: FitMode, total: number) => {
+      const now = Date.now();
+      lastLocalUpdateRef.current = now;
+      const scrollTop = containerRef.current?.scrollTop ?? 0;
+      debouncedSave({
+        documentId: doc.id,
+        page: nextPage,
+        totalPages: total,
+        scrollPosition: scrollTop,
+        zoom: nextZoom,
+        fitMode: nextFitMode,
+        updatedAt: now,
+      });
+    },
+    [debouncedSave, doc.id]
+  );
+
+  // Flush pending progress on visibility change or unmount
+  useEffect(() => {
+    const onVisibility = () => {
+      if (window.document.visibilityState === 'hidden') {
+        flushSave();
+      }
+    };
+    window.document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.document.removeEventListener('visibilitychange', onVisibility);
+      flushSave();
+    };
+  }, [flushSave]);
+
+  const userRef = useRef(user);
+  userRef.current = user;
+  const initialPageRef = useRef(initialProgress?.page || 1);
+  initialPageRef.current = initialProgress?.page || 1;
+
+  // Load PDF document from temporary local cache or authorized Google Drive proxy
+  const loadDocument = useCallback(async () => {
+    setErrorInfo(null);
+
+    try {
+      const pdfjsLib = await import('pdfjs-dist');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+
+      const cached = await getCachedPdfBytes(doc.driveFileId, doc.modifiedTime);
+      let pdfBytes: Uint8Array;
+
+      if (cached) {
+        setStatus('loading');
+        pdfBytes = cached;
+      } else {
+        setStatus('checking');
+        const currentUser = userRef.current;
+        const access = await checkDriveFileAccess(currentUser, doc.driveFileId);
+        if (!access.accessible) {
+          setStatus('error');
+          setErrorInfo({
+            message:
+              access.error || 'This PDF cannot be accessed in Google Drive.',
+            code: access.code,
+          });
+          return;
+        }
+
+        setStatus('loading');
+        const headers = await getDriveAuthHeadersForPdfJs(currentUser);
+        const fileRes = await fetch(
+          `/api/drive/file/${encodeURIComponent(doc.driveFileId)}`,
+          { headers }
+        );
+        if (!fileRes.ok) {
+          throw new Error(
+            `Failed to fetch PDF from Google Drive (${fileRes.status})`
+          );
+        }
+        const buffer = await fileRes.arrayBuffer();
+        pdfBytes = new Uint8Array(buffer);
+        await setCachedPdfBytes(doc.driveFileId, doc.modifiedTime, pdfBytes);
+      }
+
+      const loadingTask = pdfjsLib.getDocument({
+        data: pdfBytes.slice(0),
+      });
+
+      const loadedDoc = await loadingTask.promise;
+      const firstPage = await loadedDoc.getPage(1);
+      const vp = firstPage.getViewport({ scale: 1 });
+      setBaseSize({ width: vp.width, height: vp.height });
+
+      setPdfDoc(loadedDoc);
+      setNumPages(loadedDoc.numPages);
+      const clampedPage = Math.min(
+        Math.max(1, initialPageRef.current),
+        loadedDoc.numPages
+      );
+      setPage(clampedPage);
+      setPageInput(String(clampedPage));
+      setStatus('ready');
+
+      // Scroll to saved page once page slots mount
+      if (clampedPage > 1) {
+        setTimeout(() => {
+          const target = pageRefs.current.get(clampedPage);
+          if (target) {
+            programmaticScrollRef.current = true;
+            target.scrollIntoView({ behavior: 'auto', block: 'start' });
+            setTimeout(() => {
+              programmaticScrollRef.current = false;
+            }, 300);
+          }
+        }, 50);
+      }
+    } catch (err) {
+      setStatus('error');
+      setErrorInfo({
+        message:
+          err instanceof Error ? err.message : 'Failed to load PDF document.',
+      });
+    }
+  }, [doc.driveFileId, doc.modifiedTime]);
+
+  useEffect(() => {
+    let active = true;
+    loadDocument();
+    return () => {
+      active = false;
+      void active;
+    };
+  }, [doc.id, loadDocument]);
+
+  useEffect(() => {
+    return () => {
+      pdfDoc?.destroy();
+    };
+  }, [pdfDoc]);
+
+  const registerPageRef = useCallback(
+    (pageNumber: number, el: HTMLDivElement | null) => {
+      if (el) {
+        pageRefs.current.set(pageNumber, el);
+      } else {
+        pageRefs.current.delete(pageNumber);
+      }
+    },
+    []
+  );
+
+  // Compute effective scale
+  let effectiveScale = zoom;
+  const horizontalPadding = containerSize.width < 640 ? 20 : 64;
+  if (fitMode === 'width') {
+    const availWidth = Math.max(240, containerSize.width - horizontalPadding);
+    effectiveScale = availWidth / baseSize.width;
+  } else if (fitMode === 'page') {
+    const availWidth = Math.max(240, containerSize.width - horizontalPadding);
+    const availHeight = Math.max(240, containerSize.height - 48);
+    effectiveScale = Math.min(
+      availWidth / baseSize.width,
+      availHeight / baseSize.height
+    );
+  }
+  effectiveScaleRef.current = effectiveScale;
+
+  // Observe visible pages in Scroll Mode to update page indicator & progress
+  useEffect(() => {
+    if (!scrollMode || status !== 'ready' || !containerRef.current || !numPages) {
+      return;
+    }
+
+    const root = containerRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (programmaticScrollRef.current || zoomingLockRef.current) return;
+        let bestPage: number | null = null;
+        let bestRatio = 0;
+
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+            const num = Number(
+              (entry.target as HTMLElement).dataset.pageNumber || 0
+            );
+            if (num > 0) {
+              bestRatio = entry.intersectionRatio;
+              bestPage = num;
+            }
+          }
+        }
+
+        if (bestPage !== null && bestPage !== page) {
+          setPage(bestPage);
+          setPageInput(String(bestPage));
+          queueProgressSave(bestPage, zoom, fitMode, numPages);
+        }
+      },
+      {
+        root,
+        threshold: [0.25, 0.5, 0.75],
+      }
+    );
+
+    pageRefs.current.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [scrollMode, status, numPages, page, zoom, fitMode, queueProgressSave]);
+
+  const goToPage = useCallback(
+    (targetPage: number) => {
+      if (!numPages) return;
+      const clamped = Math.min(Math.max(1, targetPage), numPages);
+      setPage(clamped);
+      setPageInput(String(clamped));
+      queueProgressSave(clamped, zoom, fitMode, numPages);
+
+      if (scrollMode) {
+        const el = pageRefs.current.get(clamped);
+        if (el) {
+          programmaticScrollRef.current = true;
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setTimeout(() => {
+            programmaticScrollRef.current = false;
+          }, 500);
+        }
+      }
+    },
+    [fitMode, numPages, queueProgressSave, scrollMode, zoom]
+  );
+
+  const changeZoom = useCallback(
+    (nextZoom: number, nextFitMode: FitMode = 'custom') => {
+      const clamped = Math.min(Math.max(0.4, Number(nextZoom.toFixed(2))), 3.0);
+      const container = containerRef.current;
+      if (container && container.scrollHeight > 0) {
+        pendingScrollRatioRef.current =
+          container.scrollTop / container.scrollHeight;
+      }
+
+      zoomingLockRef.current = true;
+      if (zoomingTimerRef.current) clearTimeout(zoomingTimerRef.current);
+      zoomingTimerRef.current = setTimeout(() => {
+        zoomingLockRef.current = false;
+      }, 350);
+
+      setZoom(clamped);
+      setFitMode(nextFitMode);
+
+      if (numPages) {
+        queueProgressSave(page, clamped, nextFitMode, numPages);
+      }
+    },
+    [numPages, page, queueProgressSave]
+  );
+
+  // Synchronously hand off GPU pinch transform -> React scale before browser paint
+  const pendingScrollRatioRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const target = pagesContainerRef.current;
+    if (target && target.style.transform) {
+      target.style.transform = '';
+      target.style.willChange = '';
+    }
+    const ratio = pendingScrollRatioRef.current;
+    if (ratio !== null && containerRef.current) {
+      pendingScrollRatioRef.current = null;
+      containerRef.current.scrollTop =
+        ratio * containerRef.current.scrollHeight;
+    }
+  }, [zoom, fitMode]);
+
+  // Two-finger pinch-to-zoom (GPU-composited during gesture, commits once on end)
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1.15);
+  const pinchRatioRef = useRef<number>(1);
+  const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeZoomRef = useRef(changeZoom);
+  changeZoomRef.current = changeZoom;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const applyLiveTransform = (ratio: number) => {
+      const target = pagesContainerRef.current;
+      if (!target) return;
+      target.style.willChange = 'transform';
+      target.style.transform = ratio === 1 ? '' : `scale(${ratio})`;
+    };
+
+    const commitPinch = (finalZoom: number) => {
+      const clamped = Math.min(Math.max(0.4, Number(finalZoom.toFixed(2))), 3.0);
+      pinchRatioRef.current = 1;
+      // If zoom didn't actually change, clear transform directly
+      if (clamped === effectiveScaleRef.current) {
+        const target = pagesContainerRef.current;
+        if (target) {
+          target.style.transform = '';
+          target.style.willChange = '';
+        }
+        return;
+      }
+      changeZoomRef.current(clamped, 'custom');
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomingLockRef.current = true;
+
+      const base = effectiveScaleRef.current;
+      const nextRatio = Math.min(
+        Math.max(0.4 / base, pinchRatioRef.current * (1 - e.deltaY * 0.004)),
+        3.0 / base
+      );
+      pinchRatioRef.current = nextRatio;
+      applyLiveTransform(nextRatio);
+
+      if (wheelCommitTimerRef.current) {
+        clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = setTimeout(() => {
+        commitPinch(base * pinchRatioRef.current);
+      }, 140);
+    };
+
+    const getTouchDist = (touches: TouchList) => {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.hypot(dx, dy);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        zoomingLockRef.current = true;
+        pinchStartDistRef.current = getTouchDist(e.touches);
+        pinchStartZoomRef.current = effectiveScaleRef.current;
+        pinchRatioRef.current = 1;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDistRef.current) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches);
+        const rawRatio = dist / pinchStartDistRef.current;
+        const base = pinchStartZoomRef.current;
+        const clampedRatio = Math.min(
+          Math.max(0.4 / base, rawRatio),
+          3.0 / base
+        );
+        pinchRatioRef.current = clampedRatio;
+        applyLiveTransform(clampedRatio);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && pinchStartDistRef.current !== null) {
+        const finalZoom = pinchStartZoomRef.current * pinchRatioRef.current;
+        pinchStartDistRef.current = null;
+        commitPinch(finalZoom);
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      if (wheelCommitTimerRef.current) {
+        clearTimeout(wheelCommitTimerRef.current);
+      }
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
+
+  // Search text across PDF pages
+  const runSearch = useCallback(async () => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!pdfDoc || !q) {
+      setSearchMatches([]);
+      return;
+    }
+    setSearching(true);
+    const matchedPages: number[] = [];
+    for (let i = 1; i <= pdfDoc.numPages; i += 1) {
+      const p = await pdfDoc.getPage(i);
+      const content = await p.getTextContent();
+      const text = content.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .join(' ')
+        .toLowerCase();
+      if (text.includes(q)) {
+        matchedPages.push(i);
+      }
+    }
+    setSearchMatches(matchedPages);
+    setSearchIndex(0);
+    setSearching(false);
+    if (matchedPages.length > 0) {
+      goToPage(matchedPages[0]);
+    }
+  }, [goToPage, pdfDoc, searchQuery]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'ArrowRight' || e.key === 'j') {
+        e.preventDefault();
+        goToPage(page + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'k') {
+        e.preventDefault();
+        goToPage(page - 1);
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        changeZoom(zoom + 0.15);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        changeZoom(zoom - 0.15);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen(true);
+      } else if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        onAddBookmark(page, `Page ${page}`);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setIsFullscreen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [changeZoom, goToPage, onAddBookmark, page, zoom]);
+
+  const handleDownload = async () => {
+    const headers = await getDriveAuthHeadersForPdfJs(user);
+    const res = await fetch(
+      `/api/drive/file/${encodeURIComponent(doc.driveFileId)}?download=1`,
+      { headers }
+    );
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = window.document.createElement('a');
+    a.href = url;
+    a.download = doc.name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const pageBookmarks = bookmarks.filter((b) => b.page === page);
+  const pageWidth = baseSize.width * effectiveScale;
+  const pageHeight = baseSize.height * effectiveScale;
+
+  return (
+    <div
+      className={`flex flex-col flex-1 min-h-0 bg-zinc-100 dark:bg-zinc-950 ${
+        isFullscreen ? 'fixed inset-0 z-50' : ''
+      }`}
+    >
+      {/* Reader Toolbar */}
+      <div className="min-h-12 px-2 sm:px-3 py-1 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 overflow-x-auto">
+        {/* Page Navigation */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => goToPage(page - 1)}
+            title="Previous page (Left Arrow)"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = parseInt(pageInput, 10);
+              if (!Number.isNaN(parsed)) goToPage(parsed);
+            }}
+            className="flex items-center gap-1 text-xs"
+          >
+            <input
+              type="text"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              className="w-11 text-center py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-transparent focus:border-indigo-500 focus:outline-hidden"
+            />
+            <span className="text-zinc-500">/ {numPages || '—'}</span>
+          </form>
+          <button
+            type="button"
+            disabled={!numPages || page >= numPages}
+            onClick={() => goToPage(page + 1)}
+            title="Next page (Right Arrow)"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Zoom, Fit & Scroll/Page Mode Controls */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setScrollMode((v) => !v)}
+            title={
+              scrollMode
+                ? 'Switch to single-page view'
+                : 'Switch to continuous scroll'
+            }
+            className={`px-2 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+              scrollMode
+                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
+                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            {scrollMode ? (
+              <>
+                <ScrollText className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Scroll</span>
+              </>
+            ) : (
+              <>
+                <FileIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Page</span>
+              </>
+            )}
+          </button>
+          <div className="h-4 w-px bg-zinc-200 dark:bg-zinc-700 mx-1" />
+          <button
+            type="button"
+            onClick={() => changeZoom(zoom - 0.15)}
+            title="Zoom out (-)"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <span className="text-xs w-12 text-center font-medium">
+            {fitMode === 'width'
+              ? 'Width'
+              : fitMode === 'page'
+                ? 'Page'
+                : `${Math.round(zoom * 100)}%`}
+          </span>
+          <button
+            type="button"
+            onClick={() => changeZoom(zoom + 0.15)}
+            title="Zoom in (+)"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => changeZoom(zoom, 'width')}
+            title="Fit to width"
+            className={`p-1.5 rounded-lg cursor-pointer ${
+              fitMode === 'width'
+                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
+                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Columns2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => changeZoom(zoom, 'page')}
+            title="Fit to page"
+            className={`p-1.5 rounded-lg cursor-pointer ${
+              fitMode === 'page'
+                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
+                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Scan className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Search, Bookmarks, Annotations, Fullscreen, Download */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSearchOpen((v) => !v)}
+            title="Search inside PDF (Ctrl+F)"
+            className={`p-1.5 rounded-lg cursor-pointer ${
+              searchOpen
+                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
+                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (pageBookmarks.length > 0) {
+                onDeleteBookmark(pageBookmarks[0].id);
+              } else {
+                onAddBookmark(page, `Page ${page}`);
+              }
+            }}
+            title="Toggle bookmark on this page (B)"
+            className={`p-1.5 rounded-lg cursor-pointer ${
+              pageBookmarks.length > 0
+                ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/40'
+                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <BookmarkIcon className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNoteType('highlight');
+              setNoteModalOpen(true);
+            }}
+            title="Add highlight"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <Highlighter className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNoteType('note');
+              setNoteModalOpen(true);
+            }}
+            title="Add note"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <StickyNote className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleDownload}
+            title="Download PDF"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+          <a
+            href={`https://drive.google.com/file/d/${encodeURIComponent(doc.driveFileId)}/view`}
+            target="_blank"
+            rel="noreferrer"
+            title="Open original in Google Drive"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <ExternalLink className="h-4 w-4" />
+          </a>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((v) => !v)}
+            title="Toggle fullscreen (F)"
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Search Bar */}
+      {searchOpen && (
+        <div className="px-4 py-2 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center gap-2 text-xs">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') runSearch();
+            }}
+            placeholder="Find text in PDF..."
+            autoFocus
+            className="w-64 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 focus:outline-hidden focus:border-indigo-500"
+          />
+          <button
+            type="button"
+            onClick={runSearch}
+            disabled={searching}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium cursor-pointer"
+          >
+            {searching ? 'Searching...' : 'Find'}
+          </button>
+          {searchMatches.length > 0 && (
+            <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+              <span>
+                {searchIndex + 1} of {searchMatches.length} pages
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = (searchIndex + 1) % searchMatches.length;
+                  setSearchIndex(next);
+                  goToPage(searchMatches[next]);
+                }}
+                className="px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Reading Progress Bar */}
+      {numPages > 0 && (
+        <div className="h-0.5 bg-zinc-200 dark:bg-zinc-800 shrink-0">
+          <div
+            className="h-full bg-indigo-600 transition-all duration-200"
+            style={{ width: `${Math.round((page / numPages) * 100)}%` }}
+          />
+        </div>
+      )}
+
+      {/* PDF Viewport */}
+      <div
+        ref={containerRef}
+        className="flex-1 overflow-auto p-2 sm:p-6 flex flex-col items-center gap-3 sm:gap-4 touch-pan-x touch-pan-y overscroll-contain"
+      >
+        {status === 'checking' || status === 'loading' ? (
+          <div className="py-24 flex flex-col items-center gap-3 text-zinc-500">
+            <Loader2 className="h-7 w-7 animate-spin text-indigo-500" />
+            <p className="text-sm">
+              {status === 'checking'
+                ? 'Verifying Google Drive access...'
+                : 'Loading PDF...'}
+            </p>
+          </div>
+        ) : status === 'error' ? (
+          <div className="my-16 max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 text-center space-y-4">
+            <AlertTriangle className="h-9 w-9 text-amber-500 mx-auto" />
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold">Cannot Open PDF</h3>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                {errorInfo?.message}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2">
+              {errorInfo?.code === 'DRIVE_AUTH_REQUIRED' ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onReconnectDrive();
+                    loadDocument();
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Reconnect Drive
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={loadDocument}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRemoveDocument}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 text-sm font-medium cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+                Remove from Workspace
+              </button>
+            </div>
+          </div>
+        ) : pdfDoc ? (
+          <div
+            ref={pagesContainerRef}
+            className="flex flex-col items-center gap-3 sm:gap-4 origin-top"
+          >
+            {scrollMode ? (
+              Array.from({ length: numPages }, (_, idx) => {
+                const pNum = idx + 1;
+                return (
+                  <PdfPageView
+                    key={pNum}
+                    pdfDoc={pdfDoc}
+                    pageNumber={pNum}
+                    isActivePage={pNum === page}
+                    scale={effectiveScale}
+                    shouldRender={Math.abs(pNum - page) <= 1}
+                    width={pageWidth}
+                    height={pageHeight}
+                    annotations={annotations.filter((a) => a.page === pNum)}
+                    onDeleteAnnotation={onDeleteAnnotation}
+                    registerPageRef={registerPageRef}
+                  />
+                );
+              })
+            ) : (
+              <PdfPageView
+                key={page}
+                pdfDoc={pdfDoc}
+                pageNumber={page}
+                isActivePage
+                scale={effectiveScale}
+                shouldRender
+                width={pageWidth}
+                height={pageHeight}
+                annotations={annotations.filter((a) => a.page === page)}
+                onDeleteAnnotation={onDeleteAnnotation}
+              />
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Add Highlight / Note Modal */}
+      {noteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 max-w-md w-full space-y-4 shadow-xl">
+            <h3 className="text-base font-semibold">
+              Add {noteType === 'highlight' ? 'Highlight' : 'Note'} on Page {page}
+            </h3>
+            <div className="space-y-3 text-sm">
+              <input
+                type="text"
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="Quoted text or heading (optional)"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 focus:outline-hidden"
+              />
+              <textarea
+                value={noteComment}
+                onChange={(e) => setNoteComment(e.target.value)}
+                rows={3}
+                placeholder="Your note..."
+                className="w-full px-3 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 focus:outline-hidden"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNoteModalOpen(false)}
+                className="px-3 py-1.5 text-sm rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!noteText.trim() && !noteComment.trim()) return;
+                  onAddAnnotation({
+                    page,
+                    type: noteType,
+                    text: noteText.trim(),
+                    note: noteComment.trim(),
+                    color: noteType === 'highlight' ? '#FDE047' : '#6366F1',
+                    rects: [{ x: 0.1, y: 0.1, width: 0.8, height: 0.04 }],
+                  });
+                  setNoteText('');
+                  setNoteComment('');
+                  setNoteModalOpen(false);
+                }}
+                className="px-4 py-1.5 text-sm font-medium rounded-xl bg-indigo-600 text-white cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

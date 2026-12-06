@@ -1,0 +1,191 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  GoogleAuthProvider,
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  createGoogleAuthProvider,
+  getFirebaseAuth,
+  isFirebaseConfigured,
+} from '@/lib/firebase';
+import {
+  clearClientDriveToken,
+  getClientDriveToken,
+  getDriveStatus,
+  saveClientDriveToken,
+} from '@/services/driveClient';
+import {
+  createEmptyWorkspace,
+  ensureUserAndWorkspace,
+  subscribeConnectionState,
+  subscribeWorkspace,
+} from '@/services/syncService';
+import { WorkspaceState } from '@/types/workspace';
+
+export function useWorkspace() {
+  const configured = useMemo(() => isFirebaseConfigured(), []);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [workspace, setWorkspace] = useState<WorkspaceState>(createEmptyWorkspace);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveEmail, setDriveEmail] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const initializedUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!configured) {
+      setAuthLoading(false);
+      setWorkspaceLoading(false);
+      return;
+    }
+
+    const auth = getFirebaseAuth();
+    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthLoading(false);
+
+      if (!nextUser) {
+        initializedUidRef.current = null;
+        setWorkspace(createEmptyWorkspace());
+        setWorkspaceLoading(false);
+        setDriveConnected(false);
+        setDriveEmail(null);
+        return;
+      }
+
+      if (initializedUidRef.current !== nextUser.uid) {
+        initializedUidRef.current = nextUser.uid;
+        try {
+          await ensureUserAndWorkspace(nextUser);
+        } catch (err) {
+          console.error('Failed to initialize workspace:', err);
+        }
+      }
+
+      const status = await getDriveStatus(nextUser);
+      setDriveConnected(status.connected || Boolean(getClientDriveToken()));
+      setDriveEmail(status.email || nextUser.email || null);
+    });
+
+    return () => unsubAuth();
+  }, [configured]);
+
+  useEffect(() => {
+    if (!configured || !user) return;
+    setWorkspaceLoading(true);
+
+    const unsubWs = subscribeWorkspace(
+      user.uid,
+      (nextState) => {
+        setWorkspace(nextState);
+        setWorkspaceLoading(false);
+      },
+      (err) => {
+        console.error('Workspace subscription error:', err);
+        setWorkspaceLoading(false);
+      }
+    );
+
+    const unsubConn = subscribeConnectionState((connected) => {
+      setIsOnline(connected);
+    });
+
+    return () => {
+      unsubWs();
+      unsubConn();
+    };
+  }, [configured, user]);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!configured) return;
+    setAuthError(null);
+    try {
+      const auth = getFirebaseAuth();
+      const provider = createGoogleAuthProvider(true);
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        saveClientDriveToken(credential.accessToken);
+        setDriveConnected(true);
+        setDriveEmail(result.user.email || null);
+      }
+      await ensureUserAndWorkspace(
+        result.user,
+        result.user.providerData[0]?.uid || result.user.uid
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Google sign-in failed.';
+      setAuthError(message);
+    }
+  }, [configured]);
+
+  const reconnectDrive = useCallback(async () => {
+    if (!configured) return;
+    setAuthError(null);
+    clearClientDriveToken();
+    try {
+      // Prefer server-side OAuth code flow if configured, else fallback to popup
+      const urlRes = await fetch('/api/auth/google/url');
+      if (urlRes.ok) {
+        const data = (await urlRes.json()) as { configured?: boolean; url?: string };
+        if (data.configured && data.url) {
+          window.location.href = data.url;
+          return;
+        }
+      }
+      const auth = getFirebaseAuth();
+      const provider = createGoogleAuthProvider(true);
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        saveClientDriveToken(credential.accessToken);
+        setDriveConnected(true);
+        setDriveEmail(result.user.email || null);
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to reconnect Google Drive.';
+      setAuthError(message);
+    }
+  }, [configured]);
+
+  const logout = useCallback(async () => {
+    if (!configured) return;
+    clearClientDriveToken();
+    setDriveConnected(false);
+    await signOut(getFirebaseAuth());
+  }, [configured]);
+
+  const orderedTabs = useMemo(() => {
+    return Object.values(workspace.tabs).sort((a, b) => a.order - b.order);
+  }, [workspace.tabs]);
+
+  const documentsList = useMemo(() => {
+    return Object.values(workspace.documents).sort((a, b) => b.addedAt - a.addedAt);
+  }, [workspace.documents]);
+
+  return {
+    configured,
+    user,
+    authLoading,
+    workspace,
+    workspaceLoading,
+    orderedTabs,
+    documentsList,
+    isOnline,
+    driveConnected,
+    driveEmail,
+    authError,
+    signInWithGoogle,
+    reconnectDrive,
+    logout,
+  };
+}

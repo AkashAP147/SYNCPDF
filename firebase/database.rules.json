@@ -1,0 +1,48 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid",
+        "profile": {
+          ".validate": "newData.hasChildren(['email'])"
+        },
+        "connectedAccounts": {
+          "googleDriveSecrets": {
+            ".read": false,
+            ".write": false
+          }
+        },
+        "workspaces": {
+          "$workspaceId": {
+            "documents": {
+              "$docId": {
+                ".validate": "newData.hasChildren(['driveFileId', 'name', 'mimeType', 'addedAt'])"
+              }
+            },
+            "tabs": {
+              "$tabId": {
+                ".validate": "newData.hasChildren(['documentId', 'order'])"
+              }
+            },
+            "readingProgress": {
+              "$docId": {
+                ".validate": "newData.hasChildren(['page', 'updatedAt']) && newData.child('page').isNumber() && newData.child('page').val() >= 1"
+              }
+            },
+            "bookmarks": {
+              "$bookmarkId": {
+                ".validate": "newData.hasChildren(['documentId', 'page', 'createdAt'])"
+              }
+            },
+            "annotations": {
+              "$annotationId": {
+                ".validate": "newData.hasChildren(['documentId', 'page', 'type', 'createdAt'])"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

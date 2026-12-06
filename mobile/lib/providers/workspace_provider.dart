@@ -1,0 +1,227 @@
+import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import '../models/workspace_models.dart';
+import '../services/drive_service.dart';
+import '../services/firebase_sync_service.dart';
+
+class WorkspaceProvider extends ChangeNotifier {
+  final DriveService driveService = DriveService();
+  final FirebaseSyncService _syncService = FirebaseSyncService();
+
+  User? _user;
+  bool _authLoading = true;
+  bool _isOnline = true;
+  String? _authError;
+  WorkspaceState _workspace = WorkspaceState.empty();
+
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<WorkspaceState>? _wsSub;
+  StreamSubscription<bool>? _connSub;
+
+  User? get user => _user;
+  bool get authLoading => _authLoading;
+  bool get isOnline => _isOnline;
+  bool get driveConnected => driveService.isConnected;
+  String? get driveEmail => driveService.connectedEmail ?? _user?.email;
+  String? get authError => _authError;
+  WorkspaceState get workspace => _workspace;
+
+  List<WorkspaceTab> get orderedTabs {
+    final list = _workspace.tabs.values.toList();
+    list.sort((a, b) => a.order.compareTo(b.order));
+    return list;
+  }
+
+  List<WorkspaceDocument> get documentsList {
+    final list = _workspace.documents.values.toList();
+    list.sort((a, b) => b.addedAt.compareTo(a.addedAt));
+    return list;
+  }
+
+  ThemeMode get themeMode {
+    switch (_workspace.settings.theme) {
+      case 'dark':
+        return ThemeMode.dark;
+      case 'light':
+        return ThemeMode.light;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  void init() {
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((nextUser) async {
+      _user = nextUser;
+      _authLoading = false;
+
+      await _wsSub?.cancel();
+      await _connSub?.cancel();
+
+      if (nextUser == null) {
+        _workspace = WorkspaceState.empty();
+        notifyListeners();
+        return;
+      }
+
+      final googleUid = nextUser.providerData.isNotEmpty
+          ? nextUser.providerData.first.uid ?? nextUser.uid
+          : nextUser.uid;
+      await _syncService.ensureUserAndWorkspace(nextUser, googleUid);
+
+      _wsSub = _syncService.watchWorkspace(nextUser.uid).listen((state) {
+        _workspace = state;
+        notifyListeners();
+      });
+
+      _connSub = _syncService.watchConnected().listen((connected) {
+        _isOnline = connected;
+        notifyListeners();
+      });
+
+      notifyListeners();
+    });
+  }
+
+  Future<void> signInWithGoogle() async {
+    _authError = null;
+    notifyListeners();
+    try {
+      final googleUser = await driveService.googleSignIn.signIn();
+      if (googleUser == null) {
+        _authError = 'Sign-in was cancelled.';
+        notifyListeners();
+        return;
+      }
+
+      final GoogleSignInAuthentication googleAuth =
+          await googleUser.authentication;
+
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      await FirebaseAuth.instance.signInWithCredential(credential);
+    } catch (e) {
+      _authError = e.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOut() async {
+    await driveService.googleSignIn.signOut();
+    await FirebaseAuth.instance.signOut();
+  }
+
+  Future<void> switchDriveAccount() async {
+    await driveService.switchDriveAccount();
+    notifyListeners();
+  }
+
+  Future<void> addDriveDocuments(List<DriveFileItem> files) async {
+    final u = _user;
+    if (u == null) return;
+    final googleId = u.providerData.isNotEmpty
+        ? u.providerData.first.uid ?? u.uid
+        : u.uid;
+
+    for (final f in files) {
+      await _syncService.addDocument(u.uid, f, googleId, _workspace.documents);
+    }
+  }
+
+  Future<void> removeDocument(String documentId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.removeDocument(u.uid, documentId, _workspace);
+  }
+
+  Future<void> openTab(String documentId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.openDocumentTab(u.uid, documentId, _workspace.tabs);
+  }
+
+  Future<void> closeTab(String tabId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.closeTab(
+      u.uid,
+      tabId,
+      _workspace.tabs,
+      _workspace.activeDocumentId,
+    );
+  }
+
+  Future<void> saveProgress({
+    required String documentId,
+    required int page,
+    required int totalPages,
+    double scrollPosition = 0.0,
+    double zoom = 1.0,
+  }) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.saveReadingProgress(
+      u.uid,
+      documentId: documentId,
+      page: page,
+      totalPages: totalPages,
+      scrollPosition: scrollPosition,
+      zoom: zoom,
+    );
+  }
+
+  Future<void> addBookmark(String documentId, int page, String title) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.addBookmark(u.uid, documentId, page, title);
+  }
+
+  Future<void> deleteBookmark(String bookmarkId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.deleteBookmark(u.uid, bookmarkId);
+  }
+
+  Future<void> addAnnotation({
+    required String documentId,
+    required int page,
+    required String type,
+    required String text,
+    required String note,
+  }) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.addAnnotation(
+      u.uid,
+      documentId: documentId,
+      page: page,
+      type: type,
+      text: text,
+      note: note,
+    );
+  }
+
+  Future<void> deleteAnnotation(String annotationId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.deleteAnnotation(u.uid, annotationId);
+  }
+
+  Future<void> updateTheme(String theme) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.updateTheme(u.uid, theme);
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    _wsSub?.cancel();
+    _connSub?.cancel();
+    super.dispose();
+  }
+}
