@@ -86,6 +86,16 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const Divider(),
+          SwitchListTile(
+            secondary: const Icon(Icons.sync),
+            title: const Text('Live Page Sync (Auto-follow)'),
+            subtitle: const Text(
+              'When ON, automatically scrolls to page changes from desktop while reading',
+            ),
+            value: provider.liveFollow,
+            onChanged: (val) => provider.setLiveFollow(val),
+          ),
+          const Divider(),
           ListTile(
             leading: const Icon(Icons.cleaning_services_outlined),
             title: const Text('Clear Temporary PDF Cache'),

@@ -43,6 +43,7 @@ interface PdfReaderProps {
   user: User;
   document: WorkspaceDocument;
   initialProgress?: ReadingProgress;
+  liveFollow?: boolean;
   bookmarks: Bookmark[];
   annotations: Annotation[];
   onSaveProgress: (progress: Omit<ReadingProgress, 'deviceId'>) => void;
@@ -67,6 +68,7 @@ export function PdfReader({
   user,
   document: doc,
   initialProgress,
+  liveFollow = false,
   bookmarks,
   annotations,
   onSaveProgress,
@@ -141,10 +143,10 @@ export function PdfReader({
     return () => ro.disconnect();
   }, []);
 
-  // Sync incoming remote progress if it is newer than our last local update
+  // Sync incoming remote progress only when Live Follow is enabled
   const lastLocalUpdateRef = useRef<number>(initialProgress?.updatedAt ?? 0);
   useEffect(() => {
-    if (!initialProgress) return;
+    if (!liveFollow || !initialProgress) return;
     if (initialProgress.updatedAt > lastLocalUpdateRef.current) {
       lastLocalUpdateRef.current = initialProgress.updatedAt;
       setPage(initialProgress.page);
@@ -162,7 +164,7 @@ export function PdfReader({
         }
       }
     }
-  }, [initialProgress, scrollMode]);
+  }, [initialProgress, liveFollow, scrollMode]);
 
   const { debounced: debouncedSave, flush: flushSave } = useDebouncedCallback(
     (next: Omit<ReadingProgress, 'deviceId'>) => {

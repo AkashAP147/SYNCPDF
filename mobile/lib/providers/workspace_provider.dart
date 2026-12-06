@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/workspace_models.dart';
 import '../services/drive_service.dart';
 import '../services/firebase_sync_service.dart';
@@ -13,6 +14,7 @@ class WorkspaceProvider extends ChangeNotifier {
   User? _user;
   bool _authLoading = true;
   bool _isOnline = true;
+  bool _liveFollow = false;
   String? _authError;
   WorkspaceState _workspace = WorkspaceState.empty();
 
@@ -23,6 +25,7 @@ class WorkspaceProvider extends ChangeNotifier {
   User? get user => _user;
   bool get authLoading => _authLoading;
   bool get isOnline => _isOnline;
+  bool get liveFollow => _liveFollow;
   bool get driveConnected => driveService.isConnected;
   String? get driveEmail => driveService.connectedEmail ?? _user?.email;
   String? get authError => _authError;
@@ -51,7 +54,10 @@ class WorkspaceProvider extends ChangeNotifier {
     }
   }
 
-  void init() {
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    _liveFollow = prefs.getBool('syncpdf_live_follow') ?? false;
+
     _authSub = FirebaseAuth.instance.authStateChanges().listen((nextUser) async {
       _user = nextUser;
       _authLoading = false;
@@ -209,6 +215,13 @@ class WorkspaceProvider extends ChangeNotifier {
     final u = _user;
     if (u == null) return;
     await _syncService.deleteAnnotation(u.uid, annotationId);
+  }
+
+  Future<void> setLiveFollow(bool enabled) async {
+    _liveFollow = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('syncpdf_live_follow', enabled);
   }
 
   Future<void> updateTheme(String theme) async {

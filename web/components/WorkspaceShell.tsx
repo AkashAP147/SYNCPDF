@@ -61,6 +61,18 @@ export function WorkspaceShell() {
   );
   const [sidebarTab, setSidebarTab] = useState<'docs' | 'bookmarks' | 'notes'>('docs');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [liveFollow, setLiveFollow] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('syncpdf_live_follow') === '1';
+  });
+
+  const toggleLiveFollow = () => {
+    setLiveFollow((prev) => {
+      const next = !prev;
+      window.localStorage.setItem('syncpdf_live_follow', next ? '1' : '0');
+      return next;
+    });
+  };
 
   const theme: ThemeMode = workspace.settings?.theme || 'system';
 
@@ -165,12 +177,21 @@ export function WorkspaceShell() {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Sync Status */}
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
-              isOnline
-                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+          {/* Sync Status & Live Follow Toggle */}
+          <button
+            type="button"
+            onClick={toggleLiveFollow}
+            title={
+              liveFollow
+                ? 'Live Page Sync is ON (auto-scrolls when another device turns pages). Click to turn OFF.'
+                : 'Live Page Sync is OFF (saves your page without auto-scrolling other open devices). Click to turn ON.'
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
+              !isOnline
+                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                : liveFollow
+                  ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
             }`}
           >
             {isOnline ? (
@@ -178,8 +199,14 @@ export function WorkspaceShell() {
             ) : (
               <WifiOff className="h-3 w-3" />
             )}
-            {isOnline ? 'Synced' : 'Offline'}
-          </span>
+            <span className="hidden sm:inline">
+              {!isOnline
+                ? 'Offline'
+                : liveFollow
+                  ? 'Live Sync: ON'
+                  : 'Live Sync: OFF'}
+            </span>
+          </button>
 
           {/* Drive Connection Pill with Hover Gmail Info & Account Switch */}
           <div className="relative group">
@@ -483,6 +510,7 @@ export function WorkspaceShell() {
               user={user}
               document={activeDoc}
               initialProgress={workspace.readingProgress[activeDoc.id]}
+              liveFollow={liveFollow}
               bookmarks={activeBookmarks}
               annotations={activeAnnotations}
               onSaveProgress={(prog) => saveReadingProgress(user.uid, prog)}

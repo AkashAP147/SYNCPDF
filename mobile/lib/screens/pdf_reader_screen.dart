@@ -259,8 +259,9 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
         provider.workspace.documents[widget.documentId];
     final remoteProg = provider.workspace.readingProgress[widget.documentId];
 
-    // If a remote device updated the page more recently, jump to it
-    if (remoteProg != null &&
+    // Only auto-jump while reading if Live Page Sync (Auto-follow) is enabled
+    if (provider.liveFollow &&
+        remoteProg != null &&
         remoteProg.updatedAt > _lastLocalSaveAt &&
         remoteProg.page != _currentPage &&
         _controller.isReady) {
