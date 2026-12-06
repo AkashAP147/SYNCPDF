@@ -41,8 +41,29 @@ export async function GET(
     );
   }
   if (driveRes.status === 403) {
+    let reason = '';
+    let detail = 'Access to this Drive file was revoked or missing Drive permission.';
+    try {
+      const errBody = (await driveRes.json()) as {
+        error?: { message?: string; errors?: Array<{ reason?: string }> };
+      };
+      reason = errBody.error?.errors?.[0]?.reason || '';
+      if (errBody.error?.message) {
+        detail = errBody.error.message;
+      }
+    } catch {
+      // ignore parse failure
+    }
+    const needsAuth =
+      reason === 'insufficientPermissions' ||
+      reason === 'authError' ||
+      detail.toLowerCase().includes('insufficient');
     return NextResponse.json(
-      { accessible: false, code: 'PERMISSION_REVOKED', error: 'Access to this Drive file was revoked.' },
+      {
+        accessible: false,
+        code: needsAuth ? 'DRIVE_AUTH_REQUIRED' : 'PERMISSION_REVOKED',
+        error: detail,
+      },
       { status: 403 }
     );
   }

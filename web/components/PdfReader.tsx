@@ -918,7 +918,8 @@ export function PdfReader({
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
-              {errorInfo?.code === 'DRIVE_AUTH_REQUIRED' ? (
+              {errorInfo?.code === 'DRIVE_AUTH_REQUIRED' ||
+              errorInfo?.code === 'PERMISSION_REVOKED' ? (
                 <button
                   type="button"
                   onClick={async () => {
