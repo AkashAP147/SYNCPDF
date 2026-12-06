@@ -24,7 +24,6 @@ export async function GET(req: Request) {
     scope: 'https://www.googleapis.com/auth/drive.readonly email profile',
     access_type: 'offline',
     prompt: 'select_account',
-    include_granted_scopes: 'true',
   });
 
   return NextResponse.json({
