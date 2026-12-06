@@ -23,7 +23,7 @@ export async function GET(req: Request) {
     response_type: 'code',
     scope: 'https://www.googleapis.com/auth/drive.readonly email profile',
     access_type: 'offline',
-    prompt: 'select_account consent',
+    prompt: 'select_account',
     include_granted_scopes: 'true',
   });
 
