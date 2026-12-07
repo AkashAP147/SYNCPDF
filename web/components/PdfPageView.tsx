@@ -50,7 +50,7 @@ export const PdfPageView = React.memo(function PdfPageView({
     let cancelled = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const delay = renderedScale === scale ? 0 : isActivePage ? 30 : 120;
+    const delay = renderedScale === scale ? 0 : isActivePage ? 140 : 380;
     const timer = setTimeout(() => {
       const render = async () => {
         const visibleCanvas = canvasRef.current;
@@ -73,10 +73,7 @@ export const PdfPageView = React.memo(function PdfPageView({
         }
         if (cancelled) return;
 
-        const outputScale = Math.min(
-          window.devicePixelRatio || 1,
-          scale > 1.5 ? 1.5 : 2
-        );
+        const outputScale = Math.min(window.devicePixelRatio || 1, 1.5);
         const viewport = pdfPage.getViewport({ scale });
 
         const offscreen = document.createElement('canvas');
@@ -126,7 +123,7 @@ export const PdfPageView = React.memo(function PdfPageView({
         setRenderedScale(scale);
 
         const textLayerEl = textLayerRef.current;
-        if (textLayerEl) {
+        if (textLayerEl && isActivePage) {
           idleTimer = setTimeout(async () => {
             if (cancelled) return;
             textLayerEl.innerHTML = '';

@@ -151,20 +151,14 @@ export function WorkspaceShell() {
 
   const handleAddDriveDocuments = async (files: DriveFileItem[]) => {
     const accountId = user.providerData[0]?.uid || user.uid;
-    let lastAddedId: string | null = null;
     for (const f of files) {
-      const added = await addDocumentToWorkspace(
+      await addDocumentToWorkspace(
         user.uid,
         activeWorkspaceId,
         f,
         accountId,
         workspace.documents
       );
-      lastAddedId = added.id;
-    }
-    if (lastAddedId) {
-      await openDocumentTab(user.uid, activeWorkspaceId, lastAddedId, workspace.tabs);
-      setViewMode('reader');
     }
   };
 

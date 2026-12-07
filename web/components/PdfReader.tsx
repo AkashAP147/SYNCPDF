@@ -337,7 +337,16 @@ export function PdfReader({
   }
   effectiveScaleRef.current = effectiveScale;
 
-  // Observe visible pages in Scroll Mode to update page indicator & progress
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const fitModeRef = useRef(fitMode);
+  fitModeRef.current = fitMode;
+  const queueProgressSaveRef = useRef(queueProgressSave);
+  queueProgressSaveRef.current = queueProgressSave;
+
+  // Observe visible pages in Scroll Mode without tearing down on scroll/zoom
   useEffect(() => {
     if (!scrollMode || status !== 'ready' || !containerRef.current || !numPages) {
       return;
@@ -362,10 +371,15 @@ export function PdfReader({
           }
         }
 
-        if (bestPage !== null && bestPage !== page) {
+        if (bestPage !== null && bestPage !== pageRef.current) {
           setPage(bestPage);
           setPageInput(String(bestPage));
-          queueProgressSave(bestPage, zoom, fitMode, numPages);
+          queueProgressSaveRef.current(
+            bestPage,
+            zoomRef.current,
+            fitModeRef.current,
+            numPages
+          );
         }
       },
       {
@@ -376,7 +390,7 @@ export function PdfReader({
 
     pageRefs.current.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [scrollMode, status, numPages, page, zoom, fitMode, queueProgressSave]);
+  }, [scrollMode, status, numPages]);
 
   const goToPage = useCallback(
     (targetPage: number) => {
@@ -400,54 +414,65 @@ export function PdfReader({
     [fitMode, numPages, queueProgressSave, scrollMode, zoom]
   );
 
+  const pendingAnchorRef = useRef<{
+    pageNumber: number;
+    offsetRatio: number;
+  } | null>(null);
+
   const changeZoom = useCallback(
     (nextZoom: number, nextFitMode: FitMode = 'custom') => {
       const clamped = Math.min(Math.max(0.4, Number(nextZoom.toFixed(2))), 3.0);
       const container = containerRef.current;
-      if (container && container.scrollHeight > 0) {
-        pendingScrollRatioRef.current =
-          (container.scrollTop + container.clientHeight / 2) /
-          container.scrollHeight;
+      const activeEl = pageRefs.current.get(pageRef.current);
+      if (container && activeEl && activeEl.offsetHeight > 0) {
+        pendingAnchorRef.current = {
+          pageNumber: pageRef.current,
+          offsetRatio:
+            (container.scrollTop +
+              container.clientHeight / 2 -
+              activeEl.offsetTop) /
+            activeEl.offsetHeight,
+        };
       }
 
       zoomingLockRef.current = true;
       if (zoomingTimerRef.current) clearTimeout(zoomingTimerRef.current);
       zoomingTimerRef.current = setTimeout(() => {
         zoomingLockRef.current = false;
-      }, 350);
+      }, 400);
 
       setZoom(clamped);
       setFitMode(nextFitMode);
 
       if (numPages) {
-        queueProgressSave(page, clamped, nextFitMode, numPages);
+        queueProgressSave(pageRef.current, clamped, nextFitMode, numPages);
       }
     },
-    [numPages, page, queueProgressSave]
+    [numPages, queueProgressSave]
   );
 
-  // Synchronously hand off GPU pinch transform -> React scale before browser paint
-  const pendingScrollRatioRef = useRef<number | null>(null);
+  // Restore exact scroll position on the active page before browser paint
   useLayoutEffect(() => {
-    const target = pagesContainerRef.current;
-    if (target && (target.style.transform || target.style.transformOrigin)) {
-      target.style.transform = '';
-      target.style.transformOrigin = '';
-      target.style.willChange = '';
-    }
-    const ratio = pendingScrollRatioRef.current;
-    if (ratio !== null && containerRef.current) {
-      pendingScrollRatioRef.current = null;
+    const anchor = pendingAnchorRef.current;
+    if (anchor && containerRef.current) {
+      pendingAnchorRef.current = null;
       const el = containerRef.current;
-      el.scrollTop = Math.max(0, ratio * el.scrollHeight - el.clientHeight / 2);
+      const pageEl = pageRefs.current.get(anchor.pageNumber);
+      if (pageEl) {
+        el.scrollTop = Math.max(
+          0,
+          pageEl.offsetTop +
+            anchor.offsetRatio * pageEl.offsetHeight -
+            el.clientHeight / 2
+        );
+      }
     }
   }, [zoom, fitMode]);
 
-  // Two-finger pinch-to-zoom (GPU-composited during gesture, commits once on end)
+  // Two-finger pinch-to-zoom (rAF-throttled per-page CSS scaling, zero 40k-px GPU layer)
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1.15);
-  const pinchRatioRef = useRef<number>(1);
-  const wheelCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinchRafRef = useRef<number | null>(null);
   const changeZoomRef = useRef(changeZoom);
   changeZoomRef.current = changeZoom;
 
@@ -455,52 +480,22 @@ export function PdfReader({
     const el = containerRef.current;
     if (!el) return;
 
-    const applyLiveTransform = (ratio: number) => {
-      const target = pagesContainerRef.current;
-      if (!target) return;
-      if (!target.style.transformOrigin) {
-        const originY = el.scrollTop + el.clientHeight / 2;
-        target.style.transformOrigin = `50% ${originY}px`;
+    const scheduleZoom = (nextZoom: number) => {
+      if (pinchRafRef.current !== null) {
+        cancelAnimationFrame(pinchRafRef.current);
       }
-      target.style.willChange = 'transform';
-      target.style.transform = ratio === 1 ? '' : `scale(${ratio})`;
-    };
-
-    const commitPinch = (finalZoom: number) => {
-      const clamped = Math.min(Math.max(0.4, Number(finalZoom.toFixed(2))), 3.0);
-      pinchRatioRef.current = 1;
-      // If zoom didn't actually change, clear transform directly
-      if (clamped === effectiveScaleRef.current) {
-        const target = pagesContainerRef.current;
-        if (target) {
-          target.style.transform = '';
-          target.style.transformOrigin = '';
-          target.style.willChange = '';
-        }
-        return;
-      }
-      changeZoomRef.current(clamped, 'custom');
+      pinchRafRef.current = requestAnimationFrame(() => {
+        pinchRafRef.current = null;
+        changeZoomRef.current(nextZoom, 'custom');
+      });
     };
 
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      zoomingLockRef.current = true;
-
       const base = effectiveScaleRef.current;
-      const nextRatio = Math.min(
-        Math.max(0.4 / base, pinchRatioRef.current * (1 - e.deltaY * 0.004)),
-        3.0 / base
-      );
-      pinchRatioRef.current = nextRatio;
-      applyLiveTransform(nextRatio);
-
-      if (wheelCommitTimerRef.current) {
-        clearTimeout(wheelCommitTimerRef.current);
-      }
-      wheelCommitTimerRef.current = setTimeout(() => {
-        commitPinch(base * pinchRatioRef.current);
-      }, 140);
+      const next = base * (1 - e.deltaY * 0.004);
+      scheduleZoom(next);
     };
 
     const getTouchDist = (touches: TouchList) => {
@@ -514,7 +509,6 @@ export function PdfReader({
         zoomingLockRef.current = true;
         pinchStartDistRef.current = getTouchDist(e.touches);
         pinchStartZoomRef.current = effectiveScaleRef.current;
-        pinchRatioRef.current = 1;
       }
     };
 
@@ -522,22 +516,14 @@ export function PdfReader({
       if (e.touches.length === 2 && pinchStartDistRef.current) {
         e.preventDefault();
         const dist = getTouchDist(e.touches);
-        const rawRatio = dist / pinchStartDistRef.current;
-        const base = pinchStartZoomRef.current;
-        const clampedRatio = Math.min(
-          Math.max(0.4 / base, rawRatio),
-          3.0 / base
-        );
-        pinchRatioRef.current = clampedRatio;
-        applyLiveTransform(clampedRatio);
+        const ratio = dist / pinchStartDistRef.current;
+        scheduleZoom(pinchStartZoomRef.current * ratio);
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2 && pinchStartDistRef.current !== null) {
-        const finalZoom = pinchStartZoomRef.current * pinchRatioRef.current;
+      if (e.touches.length < 2) {
         pinchStartDistRef.current = null;
-        commitPinch(finalZoom);
       }
     };
 
@@ -548,8 +534,8 @@ export function PdfReader({
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
-      if (wheelCommitTimerRef.current) {
-        clearTimeout(wheelCommitTimerRef.current);
+      if (pinchRafRef.current !== null) {
+        cancelAnimationFrame(pinchRafRef.current);
       }
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onTouchStart);
