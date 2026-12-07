@@ -4,12 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   User,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithCustomToken,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   createGoogleAuthProvider,
@@ -101,10 +105,13 @@ export function useWorkspace() {
         return;
       }
 
+      const googleProvider = nextUser.providerData.find(
+        (p) => p.providerId === 'google.com'
+      );
       if (initializedUidRef.current !== nextUser.uid) {
         initializedUidRef.current = nextUser.uid;
         try {
-          await ensureUserAndWorkspace(nextUser);
+          await ensureUserAndWorkspace(nextUser, googleProvider?.uid);
         } catch (err) {
           console.error('Failed to initialize workspace:', err);
         }
@@ -112,7 +119,7 @@ export function useWorkspace() {
 
       const status = await getDriveStatus(nextUser);
       setDriveConnected(status.connected || Boolean(getClientDriveToken()));
-      setDriveEmail(status.email || nextUser.email || null);
+      setDriveEmail(status.email || googleProvider?.email || null);
     });
 
     return () => unsubAuth();
@@ -143,6 +150,65 @@ export function useWorkspace() {
       unsubConn();
     };
   }, [configured, user]);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string) => {
+      if (!configured) return;
+      setAuthError(null);
+      try {
+        const auth = getFirebaseAuth();
+        const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+        await ensureUserAndWorkspace(result.user);
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Email sign-in failed.'
+        );
+      }
+    },
+    [configured]
+  );
+
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string, displayName?: string) => {
+      if (!configured) return;
+      setAuthError(null);
+      try {
+        const auth = getFirebaseAuth();
+        const result = await createUserWithEmailAndPassword(
+          auth,
+          email.trim(),
+          password
+        );
+        if (displayName && displayName.trim()) {
+          await updateProfile(result.user, { displayName: displayName.trim() });
+        }
+        await ensureUserAndWorkspace(result.user);
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Account creation failed.'
+        );
+      }
+    },
+    [configured]
+  );
+
+  const resetPassword = useCallback(
+    async (email: string) => {
+      if (!configured) return false;
+      setAuthError(null);
+      try {
+        const auth = getFirebaseAuth();
+        await sendPasswordResetEmail(auth, email.trim());
+        return true;
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Failed to send reset email.'
+        );
+        return false;
+      }
+    },
+    [configured]
+  );
 
   const signInWithGoogle = useCallback(async () => {
     if (!configured) return;
@@ -249,6 +315,9 @@ export function useWorkspace() {
     driveConnected,
     driveEmail,
     authError,
+    signInWithEmail,
+    signUpWithEmail,
+    resetPassword,
     signInWithGoogle,
     reconnectDrive,
     logout,

@@ -50,6 +50,9 @@ export function WorkspaceShell() {
     driveConnected,
     driveEmail,
     authError,
+    signInWithEmail,
+    signUpWithEmail,
+    resetPassword,
     signInWithGoogle,
     reconnectDrive,
     logout,
@@ -103,7 +106,10 @@ export function WorkspaceShell() {
       <AuthScreen
         configured={configured}
         authError={authError}
-        onSignIn={signInWithGoogle}
+        onSignInGoogle={signInWithGoogle}
+        onSignInEmail={signInWithEmail}
+        onSignUpEmail={signUpWithEmail}
+        onResetPassword={resetPassword}
       />
     );
   }

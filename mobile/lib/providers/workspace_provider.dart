@@ -90,6 +90,54 @@ class WorkspaceProvider extends ChangeNotifier {
     });
   }
 
+  Future<void> signInWithEmail(String email, String password) async {
+    _authError = null;
+    notifyListeners();
+    try {
+      await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+    } catch (e) {
+      _authError = e.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<void> signUpWithEmail(
+    String email,
+    String password, {
+    String? displayName,
+  }) async {
+    _authError = null;
+    notifyListeners();
+    try {
+      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      if (displayName != null && displayName.trim().isNotEmpty) {
+        await cred.user?.updateDisplayName(displayName.trim());
+      }
+    } catch (e) {
+      _authError = e.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<bool> resetPassword(String email) async {
+    _authError = null;
+    notifyListeners();
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email.trim());
+      return true;
+    } catch (e) {
+      _authError = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> signInWithGoogle() async {
     _authError = null;
     notifyListeners();

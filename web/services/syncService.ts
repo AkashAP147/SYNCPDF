@@ -62,11 +62,11 @@ export async function ensureUserAndWorkspace(
     lastActiveAt: now,
   });
 
-  if (googleAccountId || user.email) {
+  if (googleAccountId) {
     await update(ref(db, `users/${user.uid}/connectedAccounts/googleDrive`), {
       connected: true,
       email: user.email || '',
-      googleAccountId: googleAccountId || user.providerData[0]?.uid || user.uid,
+      googleAccountId,
       updatedAt: now,
     });
   }
