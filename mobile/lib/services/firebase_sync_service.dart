@@ -22,9 +22,9 @@ class FirebaseSyncService {
     return db;
   }
 
-  DatabaseReference _wsRef(String uid, [String path = '']) {
+  DatabaseReference _wsRef(String uid, String workspaceId, [String path = '']) {
     final suffix = path.isEmpty ? '' : '/$path';
-    return _db.ref('$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId$suffix');
+    return _db.ref('$syncPdfRoot/$uid/workspaces/$workspaceId$suffix');
   }
 
   Future<void> ensureUserAndWorkspace(User user, String googleAccountId) async {
@@ -45,10 +45,11 @@ class FirebaseSyncService {
       'updatedAt': now,
     });
 
-    final snap = await _wsRef(user.uid, 'name').get();
+    final snap = await _db.ref('$syncPdfRoot/${user.uid}/workspaces').get();
     if (!snap.exists) {
-      await _wsRef(user.uid).set({
+      await _wsRef(user.uid, defaultWorkspaceId).set({
         'name': 'My Workspace',
+        'createdAt': now,
         'activeDocumentId': null,
         'activeDocumentUpdatedAt': now,
         'activeDocumentDeviceId': deviceId,
@@ -58,11 +59,87 @@ class FirebaseSyncService {
           'updatedAt': now,
         },
       });
+      await _db
+          .ref('$syncPdfRoot/${user.uid}/activeWorkspaceId')
+          .set(defaultWorkspaceId);
     }
   }
 
-  Stream<WorkspaceState> watchWorkspace(String uid) {
-    return _wsRef(uid).onValue.map((event) {
+  Stream<String> watchActiveWorkspaceId(String uid) {
+    return _db.ref('$syncPdfRoot/$uid/activeWorkspaceId').onValue.map((event) {
+      final val = event.snapshot.value as String?;
+      return (val == null || val.isEmpty) ? defaultWorkspaceId : val;
+    });
+  }
+
+  Stream<List<WorkspaceSummary>> watchWorkspacesList(String uid) {
+    return _db.ref('$syncPdfRoot/$uid/workspaces').onValue.map((event) {
+      final val = event.snapshot.value;
+      if (val is! Map) {
+        return [
+          WorkspaceSummary(
+            id: defaultWorkspaceId,
+            name: 'My Workspace',
+            docCount: 0,
+            tabCount: 0,
+            createdAt: 0,
+          ),
+        ];
+      }
+      final list = <WorkspaceSummary>[];
+      val.forEach((key, raw) {
+        if (raw is Map) {
+          final docs = raw['documents'];
+          final tabs = raw['tabs'];
+          list.add(WorkspaceSummary(
+            id: key.toString(),
+            name: raw['name'] as String? ?? 'Workspace',
+            docCount: docs is Map ? docs.length : 0,
+            tabCount: tabs is Map ? tabs.length : 0,
+            createdAt: (raw['createdAt'] as num?)?.toInt() ?? 0,
+          ));
+        }
+      });
+      list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> switchWorkspace(String uid, String workspaceId) async {
+    await _db.ref('$syncPdfRoot/$uid/activeWorkspaceId').set(workspaceId);
+  }
+
+  Future<String> createWorkspace(String uid, String name) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = 'ws_$now';
+    final deviceId = await DeviceService.getDeviceId();
+    await _wsRef(uid, id).set({
+      'name': name.trim().isEmpty ? 'New Workspace' : name.trim(),
+      'createdAt': now,
+      'activeDocumentId': null,
+      'activeDocumentUpdatedAt': now,
+      'activeDocumentDeviceId': deviceId,
+      'settings': {
+        'theme': 'system',
+        'defaultZoom': 1.15,
+        'updatedAt': now,
+      },
+    });
+    await switchWorkspace(uid, id);
+    return id;
+  }
+
+  Future<void> deleteWorkspace(
+    String uid,
+    String workspaceId,
+    String fallbackWorkspaceId,
+  ) async {
+    await _wsRef(uid, workspaceId).remove();
+    await switchWorkspace(uid, fallbackWorkspaceId);
+  }
+
+  Stream<WorkspaceState> watchWorkspace(String uid, String workspaceId) {
+    return _wsRef(uid, workspaceId).onValue.map((event) {
       final val = event.snapshot.value;
       if (val is Map) {
         return WorkspaceState.fromMap(val);
@@ -79,6 +156,7 @@ class FirebaseSyncService {
 
   Future<WorkspaceDocument> addDocument(
     String uid,
+    String workspaceId,
     DriveFileItem driveFile,
     String googleAccountId,
     Map<String, WorkspaceDocument> existingDocs,
@@ -104,7 +182,7 @@ class FirebaseSyncService {
       addedByDeviceId: deviceId,
     );
 
-    await _wsRef(uid, 'documents/$docId').set(doc.toMap());
+    await _wsRef(uid, workspaceId, 'documents/$docId').set(doc.toMap());
     return doc;
   }
 
@@ -112,10 +190,11 @@ class FirebaseSyncService {
   /// touching the original file in Google Drive.
   Future<void> removeDocument(
     String uid,
+    String workspaceId,
     String documentId,
     WorkspaceState state,
   ) async {
-    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$workspaceId';
     final updates = <String, dynamic>{
       '$base/documents/$documentId': null,
       '$base/readingProgress/$documentId': null,
@@ -155,12 +234,13 @@ class FirebaseSyncService {
 
   Future<void> openDocumentTab(
     String uid,
+    String workspaceId,
     String documentId,
     Map<String, WorkspaceTab> existingTabs,
   ) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
-    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$workspaceId';
 
     WorkspaceTab? existing;
     for (final t in existingTabs.values) {
@@ -201,6 +281,7 @@ class FirebaseSyncService {
 
   Future<void> closeTab(
     String uid,
+    String workspaceId,
     String tabId,
     Map<String, WorkspaceTab> existingTabs,
     String? currentActiveDocumentId,
@@ -215,7 +296,7 @@ class FirebaseSyncService {
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
-    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$workspaceId';
 
     final updates = <String, dynamic>{
       '$base/tabs/$tabId': null,
@@ -241,7 +322,8 @@ class FirebaseSyncService {
 
   /// Saves reading progress with a stale-timestamp conflict guard.
   Future<void> saveReadingProgress(
-    String uid, {
+    String uid,
+    String workspaceId, {
     required String documentId,
     required int page,
     required int totalPages,
@@ -252,7 +334,8 @@ class FirebaseSyncService {
   }) async {
     final ts = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
-    final progressRef = _wsRef(uid, 'readingProgress/$documentId');
+    final progressRef =
+        _wsRef(uid, workspaceId, 'readingProgress/$documentId');
 
     final snap = await progressRef.get();
     if (snap.value is Map) {
@@ -279,6 +362,7 @@ class FirebaseSyncService {
 
   Future<void> addBookmark(
     String uid,
+    String workspaceId,
     String documentId,
     int page,
     String title,
@@ -286,7 +370,7 @@ class FirebaseSyncService {
     final now = DateTime.now().millisecondsSinceEpoch;
     final id = 'bm_$now';
     final deviceId = await DeviceService.getDeviceId();
-    await _wsRef(uid, 'bookmarks/$id').set(BookmarkItem(
+    await _wsRef(uid, workspaceId, 'bookmarks/$id').set(BookmarkItem(
       id: id,
       documentId: documentId,
       page: page,
@@ -297,12 +381,17 @@ class FirebaseSyncService {
     ).toMap());
   }
 
-  Future<void> deleteBookmark(String uid, String bookmarkId) async {
-    await _wsRef(uid, 'bookmarks/$bookmarkId').remove();
+  Future<void> deleteBookmark(
+    String uid,
+    String workspaceId,
+    String bookmarkId,
+  ) async {
+    await _wsRef(uid, workspaceId, 'bookmarks/$bookmarkId').remove();
   }
 
   Future<void> addAnnotation(
-    String uid, {
+    String uid,
+    String workspaceId, {
     required String documentId,
     required int page,
     required String type,
@@ -312,7 +401,7 @@ class FirebaseSyncService {
     final now = DateTime.now().millisecondsSinceEpoch;
     final id = 'ann_$now';
     final deviceId = await DeviceService.getDeviceId();
-    await _wsRef(uid, 'annotations/$id').set(AnnotationItem(
+    await _wsRef(uid, workspaceId, 'annotations/$id').set(AnnotationItem(
       id: id,
       documentId: documentId,
       page: page,
@@ -326,12 +415,20 @@ class FirebaseSyncService {
     ).toMap());
   }
 
-  Future<void> deleteAnnotation(String uid, String annotationId) async {
-    await _wsRef(uid, 'annotations/$annotationId').remove();
+  Future<void> deleteAnnotation(
+    String uid,
+    String workspaceId,
+    String annotationId,
+  ) async {
+    await _wsRef(uid, workspaceId, 'annotations/$annotationId').remove();
   }
 
-  Future<void> updateTheme(String uid, String theme) async {
-    await _wsRef(uid, 'settings').update({
+  Future<void> updateTheme(
+    String uid,
+    String workspaceId,
+    String theme,
+  ) async {
+    await _wsRef(uid, workspaceId, 'settings').update({
       'theme': theme,
       'updatedAt': DateTime.now().millisecondsSinceEpoch,
     });

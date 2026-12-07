@@ -89,6 +89,14 @@ export interface WorkspaceSettings {
   updatedAt: number;
 }
 
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  docCount: number;
+  tabCount: number;
+  createdAt: number;
+}
+
 export interface WorkspaceState {
   name: string;
   documents: Record<string, WorkspaceDocument>;

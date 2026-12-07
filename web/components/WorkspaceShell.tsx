@@ -15,6 +15,8 @@ import {
   Trash2,
   Cloud,
   RefreshCw,
+  Folder,
+  ChevronDown,
 } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AuthScreen } from './AuthScreen';
@@ -42,6 +44,8 @@ export function WorkspaceShell() {
     configured,
     user,
     authLoading,
+    activeWorkspaceId,
+    workspacesList,
     workspace,
     workspaceLoading,
     orderedTabs,
@@ -50,6 +54,9 @@ export function WorkspaceShell() {
     driveConnected,
     driveEmail,
     authError,
+    switchWorkspace,
+    createWorkspace,
+    deleteWorkspace,
     signInWithEmail,
     signUpWithEmail,
     resetPassword,
@@ -88,10 +95,14 @@ export function WorkspaceShell() {
 
   // Automatically switch to reader if workspace restores with an active tab
   useEffect(() => {
-    if (!workspaceLoading && workspace.activeDocumentId && orderedTabs.length > 0) {
-      setViewMode('reader');
+    if (!workspaceLoading) {
+      if (workspace.activeDocumentId && orderedTabs.length > 0) {
+        setViewMode('reader');
+      } else {
+        setViewMode('dashboard');
+      }
     }
-  }, [workspaceLoading]);
+  }, [workspaceLoading, activeWorkspaceId]);
 
   if (authLoading) {
     return (
@@ -131,7 +142,7 @@ export function WorkspaceShell() {
     : [];
 
   const handleOpenDocument = async (documentId: string) => {
-    await openDocumentTab(user.uid, documentId, workspace.tabs);
+    await openDocumentTab(user.uid, activeWorkspaceId, documentId, workspace.tabs);
     setViewMode('reader');
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -144,6 +155,7 @@ export function WorkspaceShell() {
     for (const f of files) {
       const added = await addDocumentToWorkspace(
         user.uid,
+        activeWorkspaceId,
         f,
         accountId,
         workspace.documents
@@ -151,14 +163,14 @@ export function WorkspaceShell() {
       lastAddedId = added.id;
     }
     if (lastAddedId) {
-      await openDocumentTab(user.uid, lastAddedId, workspace.tabs);
+      await openDocumentTab(user.uid, activeWorkspaceId, lastAddedId, workspace.tabs);
       setViewMode('reader');
     }
   };
 
   const toggleTheme = async () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
-    await updateWorkspaceSettings(user.uid, { theme: next });
+    await updateWorkspaceSettings(user.uid, activeWorkspaceId, { theme: next });
   };
 
   return (
@@ -178,7 +190,55 @@ export function WorkspaceShell() {
             <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
               <FileText className="h-4 w-4" />
             </div>
-            <span className="font-semibold text-sm tracking-tight">SYNCPDF</span>
+            <span className="font-semibold text-sm tracking-tight hidden sm:inline">SYNCPDF</span>
+          </div>
+
+          {/* Workspace Folder Switcher */}
+          <div className="relative group">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium transition cursor-pointer max-w-[160px]"
+            >
+              <Folder className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+              <span className="truncate">{workspace.name || 'My Workspace'}</span>
+              <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+            </button>
+            <div className="hidden group-hover:block absolute left-0 top-full pt-1.5 z-50 w-56">
+              <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-lg p-1.5 text-xs space-y-0.5">
+                {workspacesList.map((ws) => (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    onClick={() => switchWorkspace(ws.id)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition cursor-pointer ${
+                      ws.id === activeWorkspaceId
+                        ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-medium'
+                        : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <span className="truncate flex items-center gap-2">
+                      <Folder className="h-3.5 w-3.5 shrink-0" />
+                      {ws.name}
+                    </span>
+                    <span className="text-[10px] opacity-60">{ws.docCount}</span>
+                  </button>
+                ))}
+                <div className="border-t border-zinc-200 dark:border-zinc-800 my-1" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = window.prompt('New workspace folder name:');
+                    if (name && name.trim()) {
+                      createWorkspace(name.trim());
+                    }
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-medium cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New Workspace Folder
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -308,9 +368,15 @@ export function WorkspaceShell() {
         onSelectDashboard={() => setViewMode('dashboard')}
         onSelectTab={handleOpenDocument}
         onCloseTab={(tabId) =>
-          closeTab(user.uid, tabId, workspace.tabs, workspace.activeDocumentId)
+          closeTab(
+            user.uid,
+            activeWorkspaceId,
+            tabId,
+            workspace.tabs,
+            workspace.activeDocumentId
+          )
         }
-        onReorderTabs={(ids) => reorderTabs(user.uid, ids)}
+        onReorderTabs={(ids) => reorderTabs(user.uid, activeWorkspaceId, ids)}
         onOpenDrivePicker={() => setPickerOpen(true)}
       />
 
@@ -400,7 +466,12 @@ export function WorkspaceShell() {
                         <button
                           type="button"
                           onClick={() =>
-                            removeDocumentFromWorkspace(user.uid, doc.id, workspace)
+                            removeDocumentFromWorkspace(
+                              user.uid,
+                              activeWorkspaceId,
+                              doc.id,
+                              workspace
+                            )
                           }
                           title="Remove from workspace"
                           className="opacity-0 group-hover:opacity-100 p-1 rounded hover:text-red-500 cursor-pointer"
@@ -431,7 +502,7 @@ export function WorkspaceShell() {
                           type="button"
                           onClick={() => {
                             if (activeDoc) {
-                              saveReadingProgress(user.uid, {
+                              saveReadingProgress(user.uid, activeWorkspaceId, {
                                 documentId: activeDoc.id,
                                 page: bm.page,
                                 totalPages:
@@ -455,7 +526,9 @@ export function WorkspaceShell() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteBookmark(user.uid, bm.id)}
+                          onClick={() =>
+                            deleteBookmark(user.uid, activeWorkspaceId, bm.id)
+                          }
                           className="text-zinc-400 hover:text-red-500 cursor-pointer"
                         >
                           ×
@@ -487,7 +560,9 @@ export function WorkspaceShell() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => deleteAnnotation(user.uid, ann.id)}
+                            onClick={() =>
+                              deleteAnnotation(user.uid, activeWorkspaceId, ann.id)
+                            }
                             className="text-zinc-400 hover:text-red-500 cursor-pointer"
                           >
                             ×
@@ -519,30 +594,57 @@ export function WorkspaceShell() {
               liveFollow={liveFollow}
               bookmarks={activeBookmarks}
               annotations={activeAnnotations}
-              onSaveProgress={(prog) => saveReadingProgress(user.uid, prog)}
-              onAddBookmark={(p, title) =>
-                addBookmark(user.uid, activeDoc.id, p, title)
+              onSaveProgress={(prog) =>
+                saveReadingProgress(user.uid, activeWorkspaceId, prog)
               }
-              onDeleteBookmark={(bmId) => deleteBookmark(user.uid, bmId)}
+              onAddBookmark={(p, title) =>
+                addBookmark(user.uid, activeWorkspaceId, activeDoc.id, p, title)
+              }
+              onDeleteBookmark={(bmId) =>
+                deleteBookmark(user.uid, activeWorkspaceId, bmId)
+              }
               onAddAnnotation={(input) =>
-                addAnnotation(user.uid, {
+                addAnnotation(user.uid, activeWorkspaceId, {
                   ...input,
                   documentId: activeDoc.id,
                 })
               }
-              onDeleteAnnotation={(annId) => deleteAnnotation(user.uid, annId)}
+              onDeleteAnnotation={(annId) =>
+                deleteAnnotation(user.uid, activeWorkspaceId, annId)
+              }
               onReconnectDrive={reconnectDrive}
               onRemoveDocument={async () => {
-                await removeDocumentFromWorkspace(user.uid, activeDoc.id, workspace);
+                await removeDocumentFromWorkspace(
+                  user.uid,
+                  activeWorkspaceId,
+                  activeDoc.id,
+                  workspace
+                );
                 setViewMode('dashboard');
               }}
             />
           ) : (
             <DashboardView
               workspace={workspace}
+              activeWorkspaceId={activeWorkspaceId}
+              workspacesList={workspacesList}
+              onSwitchWorkspace={switchWorkspace}
+              onCreateWorkspace={async (name) => {
+                await createWorkspace(name);
+              }}
+              onDeleteWorkspace={async (wsId) => {
+                const fallback =
+                  workspacesList.find((w) => w.id !== wsId)?.id || 'default';
+                await deleteWorkspace(wsId, fallback);
+              }}
               onOpenDocument={handleOpenDocument}
               onRemoveDocument={(id) =>
-                removeDocumentFromWorkspace(user.uid, id, workspace)
+                removeDocumentFromWorkspace(
+                  user.uid,
+                  activeWorkspaceId,
+                  id,
+                  workspace
+                )
               }
               onOpenDrivePicker={() => setPickerOpen(true)}
             />

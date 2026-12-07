@@ -277,6 +277,22 @@ class WorkspaceSettings {
   }
 }
 
+class WorkspaceSummary {
+  final String id;
+  final String name;
+  final int docCount;
+  final int tabCount;
+  final int createdAt;
+
+  WorkspaceSummary({
+    required this.id,
+    required this.name,
+    required this.docCount,
+    required this.tabCount,
+    required this.createdAt,
+  });
+}
+
 class WorkspaceState {
   final String name;
   final Map<String, WorkspaceDocument> documents;

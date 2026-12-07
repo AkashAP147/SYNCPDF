@@ -15,7 +15,84 @@ class WorkspaceScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Synchronized Tabs'),
+        title: PopupMenuButton<String>(
+          onSelected: (val) async {
+            if (val == '__new__') {
+              final ctrl = TextEditingController();
+              final name = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('New Workspace Folder'),
+                  content: TextField(
+                    controller: ctrl,
+                    decoration: const InputDecoration(hintText: 'Folder name'),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                      child: const Text('Create'),
+                    ),
+                  ],
+                ),
+              );
+              if (name != null && name.isNotEmpty) {
+                await provider.createWorkspace(name);
+              }
+            } else {
+              await provider.switchWorkspace(val);
+            }
+          },
+          itemBuilder: (_) => [
+            ...provider.workspacesList.map(
+              (w) => PopupMenuItem<String>(
+                value: w.id,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.folder,
+                      size: 18,
+                      color: w.id == provider.activeWorkspaceId
+                          ? Colors.indigo
+                          : Colors.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(w.name)),
+                    Text('${w.docCount}', style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+            const PopupMenuDivider(),
+            const PopupMenuItem<String>(
+              value: '__new__',
+              child: Row(
+                children: [
+                  Icon(Icons.create_new_folder_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Text('New Workspace Folder'),
+                ],
+              ),
+            ),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.folder, size: 20, color: Colors.indigo),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  ws.name,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const Icon(Icons.arrow_drop_down),
+            ],
+          ),
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.add),

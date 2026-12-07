@@ -16,9 +16,13 @@ class WorkspaceProvider extends ChangeNotifier {
   bool _isOnline = true;
   bool _liveFollow = false;
   String? _authError;
+  String _activeWorkspaceId = FirebaseSyncService.defaultWorkspaceId;
+  List<WorkspaceSummary> _workspacesList = [];
   WorkspaceState _workspace = WorkspaceState.empty();
 
   StreamSubscription<User?>? _authSub;
+  StreamSubscription<String>? _activeWsIdSub;
+  StreamSubscription<List<WorkspaceSummary>>? _wsListSub;
   StreamSubscription<WorkspaceState>? _wsSub;
   StreamSubscription<bool>? _connSub;
 
@@ -29,6 +33,8 @@ class WorkspaceProvider extends ChangeNotifier {
   bool get driveConnected => driveService.isConnected;
   String? get driveEmail => driveService.connectedEmail ?? _user?.email;
   String? get authError => _authError;
+  String get activeWorkspaceId => _activeWorkspaceId;
+  List<WorkspaceSummary> get workspacesList => _workspacesList;
   WorkspaceState get workspace => _workspace;
 
   List<WorkspaceTab> get orderedTabs {
@@ -62,11 +68,15 @@ class WorkspaceProvider extends ChangeNotifier {
       _user = nextUser;
       _authLoading = false;
 
+      await _activeWsIdSub?.cancel();
+      await _wsListSub?.cancel();
       await _wsSub?.cancel();
       await _connSub?.cancel();
 
       if (nextUser == null) {
         _workspace = WorkspaceState.empty();
+        _workspacesList = [];
+        _activeWorkspaceId = FirebaseSyncService.defaultWorkspaceId;
         notifyListeners();
         return;
       }
@@ -76,8 +86,23 @@ class WorkspaceProvider extends ChangeNotifier {
           : nextUser.uid;
       await _syncService.ensureUserAndWorkspace(nextUser, googleUid);
 
-      _wsSub = _syncService.watchWorkspace(nextUser.uid).listen((state) {
-        _workspace = state;
+      _activeWsIdSub =
+          _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
+        if (_activeWorkspaceId != wsId || _wsSub == null) {
+          _activeWorkspaceId = wsId;
+          await _wsSub?.cancel();
+          _wsSub =
+              _syncService.watchWorkspace(nextUser.uid, wsId).listen((state) {
+            _workspace = state;
+            notifyListeners();
+          });
+          notifyListeners();
+        }
+      });
+
+      _wsListSub =
+          _syncService.watchWorkspacesList(nextUser.uid).listen((list) {
+        _workspacesList = list;
         notifyListeners();
       });
 
@@ -174,6 +199,18 @@ class WorkspaceProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> switchWorkspace(String workspaceId) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.switchWorkspace(u.uid, workspaceId);
+  }
+
+  Future<void> createWorkspace(String name) async {
+    final u = _user;
+    if (u == null) return;
+    await _syncService.createWorkspace(u.uid, name);
+  }
+
   Future<void> addDriveDocuments(List<DriveFileItem> files) async {
     final u = _user;
     if (u == null) return;
@@ -182,20 +219,36 @@ class WorkspaceProvider extends ChangeNotifier {
         : u.uid;
 
     for (final f in files) {
-      await _syncService.addDocument(u.uid, f, googleId, _workspace.documents);
+      await _syncService.addDocument(
+        u.uid,
+        _activeWorkspaceId,
+        f,
+        googleId,
+        _workspace.documents,
+      );
     }
   }
 
   Future<void> removeDocument(String documentId) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.removeDocument(u.uid, documentId, _workspace);
+    await _syncService.removeDocument(
+      u.uid,
+      _activeWorkspaceId,
+      documentId,
+      _workspace,
+    );
   }
 
   Future<void> openTab(String documentId) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.openDocumentTab(u.uid, documentId, _workspace.tabs);
+    await _syncService.openDocumentTab(
+      u.uid,
+      _activeWorkspaceId,
+      documentId,
+      _workspace.tabs,
+    );
   }
 
   Future<void> closeTab(String tabId) async {
@@ -203,6 +256,7 @@ class WorkspaceProvider extends ChangeNotifier {
     if (u == null) return;
     await _syncService.closeTab(
       u.uid,
+      _activeWorkspaceId,
       tabId,
       _workspace.tabs,
       _workspace.activeDocumentId,
@@ -220,6 +274,7 @@ class WorkspaceProvider extends ChangeNotifier {
     if (u == null) return;
     await _syncService.saveReadingProgress(
       u.uid,
+      _activeWorkspaceId,
       documentId: documentId,
       page: page,
       totalPages: totalPages,
@@ -231,13 +286,19 @@ class WorkspaceProvider extends ChangeNotifier {
   Future<void> addBookmark(String documentId, int page, String title) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.addBookmark(u.uid, documentId, page, title);
+    await _syncService.addBookmark(
+      u.uid,
+      _activeWorkspaceId,
+      documentId,
+      page,
+      title,
+    );
   }
 
   Future<void> deleteBookmark(String bookmarkId) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.deleteBookmark(u.uid, bookmarkId);
+    await _syncService.deleteBookmark(u.uid, _activeWorkspaceId, bookmarkId);
   }
 
   Future<void> addAnnotation({
@@ -251,6 +312,7 @@ class WorkspaceProvider extends ChangeNotifier {
     if (u == null) return;
     await _syncService.addAnnotation(
       u.uid,
+      _activeWorkspaceId,
       documentId: documentId,
       page: page,
       type: type,
@@ -262,7 +324,11 @@ class WorkspaceProvider extends ChangeNotifier {
   Future<void> deleteAnnotation(String annotationId) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.deleteAnnotation(u.uid, annotationId);
+    await _syncService.deleteAnnotation(
+      u.uid,
+      _activeWorkspaceId,
+      annotationId,
+    );
   }
 
   Future<void> setLiveFollow(bool enabled) async {
@@ -275,12 +341,14 @@ class WorkspaceProvider extends ChangeNotifier {
   Future<void> updateTheme(String theme) async {
     final u = _user;
     if (u == null) return;
-    await _syncService.updateTheme(u.uid, theme);
+    await _syncService.updateTheme(u.uid, _activeWorkspaceId, theme);
   }
 
   @override
   void dispose() {
     _authSub?.cancel();
+    _activeWsIdSub?.cancel();
+    _wsListSub?.cancel();
     _wsSub?.cancel();
     _connSub?.cancel();
     super.dispose();

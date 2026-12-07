@@ -18,21 +18,26 @@ import {
   WorkspaceDocument,
   WorkspaceSettings,
   WorkspaceState,
+  WorkspaceSummary,
   WorkspaceTab,
 } from '@/types/workspace';
 
 export const DEFAULT_WORKSPACE_ID = 'default';
 const SYNCPDF_ROOT = 'syncpdf/users';
 
-function workspaceRef(uid: string, path = ''): DatabaseReference {
+function workspaceRef(
+  uid: string,
+  workspaceId: string,
+  path = ''
+): DatabaseReference {
   const db = getFirebaseDb();
   const suffix = path ? `/${path}` : '';
-  return ref(db, `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}${suffix}`);
+  return ref(db, `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}${suffix}`);
 }
 
-export function createEmptyWorkspace(): WorkspaceState {
+export function createEmptyWorkspace(name = 'My Workspace'): WorkspaceState {
   return {
-    name: 'My Workspace',
+    name,
     documents: {},
     tabs: {},
     activeDocumentId: null,
@@ -64,19 +69,22 @@ export async function ensureUserAndWorkspace(
   });
 
   if (googleAccountId) {
-    await update(ref(db, `${SYNCPDF_ROOT}/${user.uid}/connectedAccounts/googleDrive`), {
-      connected: true,
-      email: user.email || '',
-      googleAccountId,
-      updatedAt: now,
-    });
+    await update(
+      ref(db, `${SYNCPDF_ROOT}/${user.uid}/connectedAccounts/googleDrive`),
+      {
+        connected: true,
+        email: user.email || '',
+        googleAccountId,
+        updatedAt: now,
+      }
+    );
   }
 
-  const wsNameRef = workspaceRef(user.uid, 'name');
-  const snap = await get(wsNameRef);
-  if (!snap.exists()) {
-    await set(workspaceRef(user.uid), {
+  const wsListSnap = await get(ref(db, `${SYNCPDF_ROOT}/${user.uid}/workspaces`));
+  if (!wsListSnap.exists()) {
+    await set(workspaceRef(user.uid, DEFAULT_WORKSPACE_ID), {
       name: 'My Workspace',
+      createdAt: now,
       activeDocumentId: null,
       activeDocumentUpdatedAt: now,
       activeDocumentDeviceId: getDeviceId(),
@@ -86,15 +94,123 @@ export async function ensureUserAndWorkspace(
         updatedAt: now,
       },
     });
+    await set(
+      ref(db, `${SYNCPDF_ROOT}/${user.uid}/activeWorkspaceId`),
+      DEFAULT_WORKSPACE_ID
+    );
   }
+}
+
+export function subscribeActiveWorkspaceId(
+  uid: string,
+  onId: (workspaceId: string) => void
+): () => void {
+  const db = getFirebaseDb();
+  const activeRef = ref(db, `${SYNCPDF_ROOT}/${uid}/activeWorkspaceId`);
+  return onValue(activeRef, (snap) => {
+    const val = snap.val() as string | null;
+    onId(val || DEFAULT_WORKSPACE_ID);
+  });
+}
+
+export function subscribeWorkspacesList(
+  uid: string,
+  onList: (list: WorkspaceSummary[]) => void
+): () => void {
+  const db = getFirebaseDb();
+  const listRef = ref(db, `${SYNCPDF_ROOT}/${uid}/workspaces`);
+  return onValue(listRef, (snap) => {
+    const raw = snap.val() as Record<string, Record<string, unknown>> | null;
+    if (!raw) {
+      onList([
+        {
+          id: DEFAULT_WORKSPACE_ID,
+          name: 'My Workspace',
+          docCount: 0,
+          tabCount: 0,
+          createdAt: 0,
+        },
+      ]);
+      return;
+    }
+    const items: WorkspaceSummary[] = Object.entries(raw).map(([id, ws]) => ({
+      id,
+      name: (ws?.name as string) || 'Untitled Workspace',
+      docCount: ws?.documents
+        ? Object.keys(ws.documents as Record<string, unknown>).length
+        : 0,
+      tabCount: ws?.tabs
+        ? Object.keys(ws.tabs as Record<string, unknown>).length
+        : 0,
+      createdAt: Number(ws?.createdAt ?? 0),
+    }));
+    items.sort((a, b) => a.createdAt - b.createdAt);
+    onList(items);
+  });
+}
+
+export async function switchWorkspace(
+  uid: string,
+  workspaceId: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  await set(ref(db, `${SYNCPDF_ROOT}/${uid}/activeWorkspaceId`), workspaceId);
+}
+
+export async function createWorkspace(
+  uid: string,
+  name: string
+): Promise<string> {
+  const db = getFirebaseDb();
+  const now = Date.now();
+  const id = `ws_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  await set(workspaceRef(uid, id), {
+    name: name.trim() || 'New Workspace',
+    createdAt: now,
+    activeDocumentId: null,
+    activeDocumentUpdatedAt: now,
+    activeDocumentDeviceId: getDeviceId(),
+    settings: {
+      theme: 'system',
+      defaultZoom: 1.15,
+      updatedAt: now,
+    },
+  });
+  await set(ref(db, `${SYNCPDF_ROOT}/${uid}/activeWorkspaceId`), id);
+  return id;
+}
+
+export async function renameWorkspace(
+  uid: string,
+  workspaceId: string,
+  name: string
+): Promise<void> {
+  await set(
+    workspaceRef(uid, workspaceId, 'name'),
+    name.trim() || 'Untitled Workspace'
+  );
+}
+
+export async function deleteWorkspace(
+  uid: string,
+  workspaceId: string,
+  fallbackWorkspaceId: string
+): Promise<void> {
+  const db = getFirebaseDb();
+  await remove(workspaceRef(uid, workspaceId));
+  await set(
+    ref(db, `${SYNCPDF_ROOT}/${uid}/activeWorkspaceId`),
+    fallbackWorkspaceId
+  );
 }
 
 export function subscribeWorkspace(
   uid: string,
+  workspaceId: string,
   onData: (state: WorkspaceState) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const wsRef = workspaceRef(uid);
+  const wsRef = workspaceRef(uid, workspaceId);
   return onValue(
     wsRef,
     (snapshot) => {
@@ -138,6 +254,7 @@ export function subscribeConnectionState(
 
 export async function addDocumentToWorkspace(
   uid: string,
+  workspaceId: string,
   driveFile: DriveFileItem,
   googleAccountId: string,
   existingDocs: Record<string, WorkspaceDocument>
@@ -163,22 +280,19 @@ export async function addDocumentToWorkspace(
     addedByDeviceId: getDeviceId(),
   };
 
-  await set(workspaceRef(uid, `documents/${docId}`), doc);
+  await set(workspaceRef(uid, workspaceId, `documents/${docId}`), doc);
   return doc;
 }
 
-/**
- * Removes a document and its workspace tabs/progress/annotations from SYNCPDF.
- * Never deletes or modifies the original file in Google Drive.
- */
 export async function removeDocumentFromWorkspace(
   uid: string,
+  workspaceId: string,
   documentId: string,
   state: WorkspaceState
 ): Promise<void> {
   const db = getFirebaseDb();
   const updates: Record<string, unknown> = {};
-  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
 
   updates[`${base}/documents/${documentId}`] = null;
   updates[`${base}/readingProgress/${documentId}`] = null;
@@ -215,13 +329,14 @@ export async function removeDocumentFromWorkspace(
 
 export async function openDocumentTab(
   uid: string,
+  workspaceId: string,
   documentId: string,
   existingTabs: Record<string, WorkspaceTab>
 ): Promise<void> {
   const now = Date.now();
   const deviceId = getDeviceId();
   const db = getFirebaseDb();
-  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
 
   const existingTab = Object.values(existingTabs).find(
     (t) => t.documentId === documentId
@@ -259,12 +374,13 @@ export async function openDocumentTab(
 
 export async function closeTab(
   uid: string,
+  workspaceId: string,
   tabId: string,
   existingTabs: Record<string, WorkspaceTab>,
   currentActiveDocumentId: string | null
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
   const closing = existingTabs[tabId];
   if (!closing) return;
 
@@ -297,10 +413,11 @@ export async function closeTab(
 
 export async function reorderTabs(
   uid: string,
+  workspaceId: string,
   orderedTabIds: string[]
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
   const now = Date.now();
   const deviceId = getDeviceId();
 
@@ -316,10 +433,11 @@ export async function reorderTabs(
 
 export async function setActiveDocument(
   uid: string,
+  workspaceId: string,
   documentId: string | null
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
   const now = Date.now();
   const deviceId = getDeviceId();
 
@@ -330,15 +448,16 @@ export async function setActiveDocument(
   });
 }
 
-/**
- * Persists reading progress with a stale-timestamp guard so an older device
- * never overwrites newer reading progress from another device.
- */
 export async function saveReadingProgress(
   uid: string,
+  workspaceId: string,
   progress: Omit<ReadingProgress, 'deviceId'>
 ): Promise<void> {
-  const progressRef = workspaceRef(uid, `readingProgress/${progress.documentId}`);
+  const progressRef = workspaceRef(
+    uid,
+    workspaceId,
+    `readingProgress/${progress.documentId}`
+  );
   const snap = await get(progressRef);
   const remote = snap.val() as ReadingProgress | null;
   if (remote && remote.updatedAt > progress.updatedAt) {
@@ -352,6 +471,7 @@ export async function saveReadingProgress(
 
 export async function addBookmark(
   uid: string,
+  workspaceId: string,
   documentId: string,
   page: number,
   title: string
@@ -367,16 +487,21 @@ export async function addBookmark(
     updatedAt: now,
     deviceId: getDeviceId(),
   };
-  await set(workspaceRef(uid, `bookmarks/${id}`), bookmark);
+  await set(workspaceRef(uid, workspaceId, `bookmarks/${id}`), bookmark);
   return bookmark;
 }
 
-export async function deleteBookmark(uid: string, bookmarkId: string): Promise<void> {
-  await remove(workspaceRef(uid, `bookmarks/${bookmarkId}`));
+export async function deleteBookmark(
+  uid: string,
+  workspaceId: string,
+  bookmarkId: string
+): Promise<void> {
+  await remove(workspaceRef(uid, workspaceId, `bookmarks/${bookmarkId}`));
 }
 
 export async function addAnnotation(
   uid: string,
+  workspaceId: string,
   input: Omit<Annotation, 'id' | 'createdAt' | 'updatedAt' | 'deviceId'>
 ): Promise<Annotation> {
   const now = Date.now();
@@ -388,19 +513,24 @@ export async function addAnnotation(
     updatedAt: now,
     deviceId: getDeviceId(),
   };
-  await set(workspaceRef(uid, `annotations/${id}`), annotation);
+  await set(workspaceRef(uid, workspaceId, `annotations/${id}`), annotation);
   return annotation;
 }
 
-export async function deleteAnnotation(uid: string, annotationId: string): Promise<void> {
-  await remove(workspaceRef(uid, `annotations/${annotationId}`));
+export async function deleteAnnotation(
+  uid: string,
+  workspaceId: string,
+  annotationId: string
+): Promise<void> {
+  await remove(workspaceRef(uid, workspaceId, `annotations/${annotationId}`));
 }
 
 export async function updateWorkspaceSettings(
   uid: string,
+  workspaceId: string,
   settings: Partial<WorkspaceSettings>
 ): Promise<void> {
-  await update(workspaceRef(uid, 'settings'), {
+  await update(workspaceRef(uid, workspaceId, 'settings'), {
     ...settings,
     updatedAt: Date.now(),
   });

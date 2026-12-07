@@ -11,12 +11,19 @@ import {
   Bookmark as BookmarkIcon,
   Highlighter,
   ExternalLink,
+  Folder,
+  FolderPlus,
 } from 'lucide-react';
-import { WorkspaceState } from '@/types/workspace';
+import { WorkspaceState, WorkspaceSummary } from '@/types/workspace';
 import { formatBytes, formatRelativeTime } from '@/lib/format';
 
 interface DashboardViewProps {
   workspace: WorkspaceState;
+  activeWorkspaceId: string;
+  workspacesList: WorkspaceSummary[];
+  onSwitchWorkspace: (workspaceId: string) => void;
+  onCreateWorkspace: (name: string) => Promise<void>;
+  onDeleteWorkspace: (workspaceId: string) => Promise<void>;
   onOpenDocument: (documentId: string) => void;
   onRemoveDocument: (documentId: string) => void;
   onOpenDrivePicker: () => void;
@@ -24,11 +31,18 @@ interface DashboardViewProps {
 
 export function DashboardView({
   workspace,
+  activeWorkspaceId,
+  workspacesList,
+  onSwitchWorkspace,
+  onCreateWorkspace,
+  onDeleteWorkspace,
   onOpenDocument,
   onRemoveDocument,
   onOpenDrivePicker,
 }: DashboardViewProps) {
   const [search, setSearch] = useState('');
+  const [newWsName, setNewWsName] = useState('');
+  const [creatingWs, setCreatingWs] = useState(false);
 
   const documents = useMemo(
     () => Object.values(workspace.documents),
@@ -102,6 +116,92 @@ export function DashboardView({
             Add PDF from Drive
           </button>
         </div>
+
+        {/* Workspace Folders */}
+        <section className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Folder className="h-4 w-4 text-indigo-500" />
+              Workspace Folders
+            </h2>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newWsName.trim() || creatingWs) return;
+                setCreatingWs(true);
+                try {
+                  await onCreateWorkspace(newWsName.trim());
+                  setNewWsName('');
+                } finally {
+                  setCreatingWs(false);
+                }
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={newWsName}
+                onChange={(e) => setNewWsName(e.target.value)}
+                placeholder="New workspace folder..."
+                className="px-3 py-1.5 text-xs rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 focus:border-indigo-500 focus:outline-hidden"
+              />
+              <button
+                type="submit"
+                disabled={!newWsName.trim() || creatingWs}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90 disabled:opacity-40 cursor-pointer"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                Create
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {workspacesList.map((ws) => {
+              const isActive = ws.id === activeWorkspaceId;
+              return (
+                <div
+                  key={ws.id}
+                  onClick={() => onSwitchWorkspace(ws.id)}
+                  className={`group rounded-2xl border p-3.5 transition cursor-pointer flex items-start justify-between gap-2 ${
+                    isActive
+                      ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500'
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Folder
+                        className={`h-4 w-4 shrink-0 ${
+                          isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-amber-500'
+                        }`}
+                      />
+                      <span className="text-sm font-medium truncate">
+                        {ws.name}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                      {ws.docCount} PDFs • {ws.tabCount} open tabs
+                    </p>
+                  </div>
+                  {workspacesList.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteWorkspace(ws.id);
+                      }}
+                      title="Delete workspace folder"
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Summary Metrics + Continue Reading */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

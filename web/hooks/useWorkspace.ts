@@ -27,12 +27,19 @@ import {
   saveClientDriveToken,
 } from '@/services/driveClient';
 import {
+  DEFAULT_WORKSPACE_ID,
   createEmptyWorkspace,
+  createWorkspace,
+  deleteWorkspace,
   ensureUserAndWorkspace,
+  renameWorkspace,
+  subscribeActiveWorkspaceId,
   subscribeConnectionState,
   subscribeWorkspace,
+  subscribeWorkspacesList,
+  switchWorkspace,
 } from '@/services/syncService';
-import { WorkspaceState } from '@/types/workspace';
+import { WorkspaceState, WorkspaceSummary } from '@/types/workspace';
 
 let redirectResultPromise: Promise<import('firebase/auth').UserCredential | null> | null = null;
 
@@ -40,6 +47,8 @@ export function useWorkspace() {
   const configured = useMemo(() => isFirebaseConfigured(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
+  const [workspacesList, setWorkspacesList] = useState<WorkspaceSummary[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceState>(createEmptyWorkspace);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(true);
@@ -127,10 +136,29 @@ export function useWorkspace() {
 
   useEffect(() => {
     if (!configured || !user) return;
+    const unsubActiveId = subscribeActiveWorkspaceId(user.uid, (wsId) => {
+      setActiveWorkspaceId(wsId);
+    });
+    const unsubList = subscribeWorkspacesList(user.uid, (list) => {
+      setWorkspacesList(list);
+    });
+    const unsubConn = subscribeConnectionState((connected) => {
+      setIsOnline(connected);
+    });
+    return () => {
+      unsubActiveId();
+      unsubList();
+      unsubConn();
+    };
+  }, [configured, user]);
+
+  useEffect(() => {
+    if (!configured || !user) return;
     setWorkspaceLoading(true);
 
     const unsubWs = subscribeWorkspace(
       user.uid,
+      activeWorkspaceId,
       (nextState) => {
         setWorkspace(nextState);
         setWorkspaceLoading(false);
@@ -141,15 +169,10 @@ export function useWorkspace() {
       }
     );
 
-    const unsubConn = subscribeConnectionState((connected) => {
-      setIsOnline(connected);
-    });
-
     return () => {
       unsubWs();
-      unsubConn();
     };
-  }, [configured, user]);
+  }, [configured, user, activeWorkspaceId]);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string) => {
@@ -307,8 +330,18 @@ export function useWorkspace() {
     configured,
     user,
     authLoading,
+    activeWorkspaceId,
+    workspacesList,
     workspace,
     workspaceLoading,
+    switchWorkspace: (wsId: string) =>
+      user ? switchWorkspace(user.uid, wsId) : Promise.resolve(),
+    createWorkspace: (name: string) =>
+      user ? createWorkspace(user.uid, name) : Promise.resolve(DEFAULT_WORKSPACE_ID),
+    renameWorkspace: (wsId: string, name: string) =>
+      user ? renameWorkspace(user.uid, wsId, name) : Promise.resolve(),
+    deleteWorkspace: (wsId: string, fallbackId: string) =>
+      user ? deleteWorkspace(user.uid, wsId, fallbackId) : Promise.resolve(),
     orderedTabs,
     documentsList,
     isOnline,
