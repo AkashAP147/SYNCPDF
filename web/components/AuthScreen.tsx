@@ -141,8 +141,17 @@ export function AuthScreen({
         </div>
 
         {authError && (
-          <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300">
-            {authError}
+          <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 space-y-2">
+            <p>{authError.replace('EMAIL_EXISTS: ', '')}</p>
+            {authError.startsWith('EMAIL_EXISTS:') && email.trim() && (
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                className="inline-flex items-center px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-500 transition cursor-pointer"
+              >
+                Send Set-Password Email to {email.trim()}
+              </button>
+            )}
           </div>
         )}
 

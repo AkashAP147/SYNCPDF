@@ -207,6 +207,13 @@ export function useWorkspace() {
         }
         await ensureUserAndWorkspace(result.user);
       } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === 'auth/email-already-in-use') {
+          setAuthError(
+            'EMAIL_EXISTS: An account with this email already exists (e.g. from Google Sign-In). Use "Send Set-Password Email" below to add a password to your existing account, or sign in with Google.'
+          );
+          return;
+        }
         setAuthError(
           err instanceof Error ? err.message : 'Account creation failed.'
         );
