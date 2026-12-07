@@ -14,9 +14,14 @@ import {
   AlertCircle,
   Loader2,
   Plus,
+  Link as LinkIcon,
 } from 'lucide-react';
 import { DriveFileItem, WorkspaceDocument } from '@/types/workspace';
-import { listDrivePdfs } from '@/services/driveClient';
+import {
+  checkDriveFileAccess,
+  extractDriveFileId,
+  listDrivePdfs,
+} from '@/services/driveClient';
 import { formatBytes, formatRelativeTime } from '@/lib/format';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -53,6 +58,9 @@ export function DrivePickerModal({
   >({});
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [linkInput, setLinkInput] = useState('');
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
 
@@ -139,6 +147,41 @@ export function DrivePickerModal({
     }
   };
 
+  const handleAddByLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLinkError(null);
+    const fileId = extractDriveFileId(linkInput);
+    if (!fileId) {
+      setLinkError('Invalid Google Drive link or file ID.');
+      return;
+    }
+    if (existingDriveIds.has(fileId)) {
+      setLinkError('This PDF is already in your workspace.');
+      return;
+    }
+
+    setLinkLoading(true);
+    try {
+      const check = await checkDriveFileAccess(user, fileId);
+      if (!check.accessible || !check.file) {
+        setLinkError(
+          check.error ||
+            "Cannot access this Drive link. Connect Google Drive or ask the owner to set it to 'Anyone with the link'."
+        );
+        return;
+      }
+      await onAddDocuments([check.file]);
+      setLinkInput('');
+      onClose();
+    } catch (err) {
+      setLinkError(
+        err instanceof Error ? err.message : 'Failed to import Drive link.'
+      );
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-w-2xl w-full flex flex-col max-h-[82vh]">
@@ -157,6 +200,39 @@ export function DrivePickerModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Paste Shared Google Drive Link */}
+        <form
+          onSubmit={handleAddByLink}
+          className="px-6 py-3 bg-indigo-50/60 dark:bg-indigo-950/20 border-b border-zinc-200 dark:border-zinc-800 space-y-1.5"
+        >
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <LinkIcon className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-indigo-500" />
+              <input
+                type="text"
+                value={linkInput}
+                onChange={(e) => {
+                  setLinkInput(e.target.value);
+                  setLinkError(null);
+                }}
+                placeholder="Paste any shared Google Drive PDF link..."
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 focus:border-indigo-500 focus:outline-hidden"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!linkInput.trim() || linkLoading}
+              className="px-4 py-2 text-sm font-medium rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 transition disabled:opacity-40 cursor-pointer shrink-0 inline-flex items-center gap-1.5"
+            >
+              {linkLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Open Link
+            </button>
+          </div>
+          {linkError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{linkError}</p>
+          )}
+        </form>
 
         <form
           onSubmit={(e) => {

@@ -42,6 +42,26 @@ async function buildAuthHeaders(user: User): Promise<Record<string, string>> {
   return headers;
 }
 
+export function extractDriveFileId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  // Match /file/d/<ID> or /d/<ID>
+  const pathMatch = trimmed.match(/\/(?:file\/)?d\/([a-zA-Z0-9_-]{10,})/);
+  if (pathMatch?.[1]) return pathMatch[1];
+
+  // Match ?id=<ID> or &id=<ID>
+  const idMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (idMatch?.[1]) return idMatch[1];
+
+  // Match raw Drive file ID
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
+
 export async function listDrivePdfs(
   user: User,
   query = '',

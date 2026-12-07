@@ -11,30 +11,54 @@ export async function GET(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const accessToken = await resolveDriveAccessToken(req, user.uid);
-  if (!accessToken) {
-    return NextResponse.json(
-      { error: 'Google Drive authorization expired.', code: 'DRIVE_AUTH_REQUIRED' },
-      { status: 401 }
-    );
-  }
-
   const { fileId } = await context.params;
+  const accessToken = await resolveDriveAccessToken(req, user.uid);
   const rangeHeader = req.headers.get('range');
-  const upstreamHeaders: Record<string, string> = {
-    Authorization: `Bearer ${accessToken}`,
-  };
-  if (rangeHeader) {
-    upstreamHeaders.Range = rangeHeader;
-  }
+  const { searchParams } = new URL(req.url);
+  const download = searchParams.get('download') === '1';
 
-  const driveRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-    {
-      headers: upstreamHeaders,
-      cache: 'no-store',
+  let driveRes: Response;
+  if (accessToken) {
+    const upstreamHeaders: Record<string, string> = {
+      Authorization: `Bearer ${accessToken}`,
+    };
+    if (rangeHeader) {
+      upstreamHeaders.Range = rangeHeader;
     }
-  );
+
+    driveRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+      {
+        headers: upstreamHeaders,
+        cache: 'no-store',
+      }
+    );
+  } else {
+    // Public "Anyone with the link" fallback when Drive OAuth is not connected
+    const upstreamHeaders: Record<string, string> = {};
+    if (rangeHeader) {
+      upstreamHeaders.Range = rangeHeader;
+    }
+    driveRes = await fetch(
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
+      {
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        cache: 'no-store',
+      }
+    );
+    const ct = driveRes.headers.get('content-type') || '';
+    if (ct.includes('text/html')) {
+      return NextResponse.json(
+        {
+          error:
+            "This Drive file is private. Connect Google Drive or set sharing to 'Anyone with the link'.",
+          code: 'DRIVE_AUTH_REQUIRED',
+        },
+        { status: 401 }
+      );
+    }
+  }
 
   if (!driveRes.ok && driveRes.status !== 206) {
     return NextResponse.json(
@@ -44,7 +68,10 @@ export async function GET(
   }
 
   const responseHeaders = new Headers();
-  responseHeaders.set('Content-Type', driveRes.headers.get('content-type') || 'application/pdf');
+  responseHeaders.set(
+    'Content-Type',
+    driveRes.headers.get('content-type') || 'application/pdf'
+  );
   responseHeaders.set('Accept-Ranges', 'bytes');
   responseHeaders.set('Cache-Control', 'private, max-age=300');
 
@@ -57,10 +84,11 @@ export async function GET(
     responseHeaders.set('Content-Range', contentRange);
   }
 
-  const { searchParams } = new URL(req.url);
-  const download = searchParams.get('download') === '1';
   if (download) {
-    responseHeaders.set('Content-Disposition', 'attachment; filename="document.pdf"');
+    responseHeaders.set(
+      'Content-Disposition',
+      'attachment; filename="document.pdf"'
+    );
   }
 
   return new NextResponse(driveRes.body, {
