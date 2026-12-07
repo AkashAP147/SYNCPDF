@@ -68,7 +68,7 @@ export async function resolveDriveAccessToken(
       try {
         const snap = await adminApp
           .database()
-          .ref(`users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
+          .ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
           .get();
         refreshToken = snap.val() as string | null;
       } catch {

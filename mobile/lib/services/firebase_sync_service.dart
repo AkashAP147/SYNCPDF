@@ -6,6 +6,7 @@ import 'device_service.dart';
 
 class FirebaseSyncService {
   static const String defaultWorkspaceId = 'default';
+  static const String syncPdfRoot = 'syncpdf/users';
   bool _persistenceEnabled = false;
 
   FirebaseDatabase get _db {
@@ -23,21 +24,21 @@ class FirebaseSyncService {
 
   DatabaseReference _wsRef(String uid, [String path = '']) {
     final suffix = path.isEmpty ? '' : '/$path';
-    return _db.ref('users/$uid/workspaces/$defaultWorkspaceId$suffix');
+    return _db.ref('$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId$suffix');
   }
 
   Future<void> ensureUserAndWorkspace(User user, String googleAccountId) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
 
-    await _db.ref('users/${user.uid}/profile').update({
+    await _db.ref('$syncPdfRoot/${user.uid}/profile').update({
       'displayName': user.displayName ?? 'SYNCPDF User',
       'email': user.email ?? '',
       'photoURL': user.photoURL ?? '',
       'lastActiveAt': now,
     });
 
-    await _db.ref('users/${user.uid}/connectedAccounts/googleDrive').update({
+    await _db.ref('$syncPdfRoot/${user.uid}/connectedAccounts/googleDrive').update({
       'connected': true,
       'email': user.email ?? '',
       'googleAccountId': googleAccountId,
@@ -114,7 +115,7 @@ class FirebaseSyncService {
     String documentId,
     WorkspaceState state,
   ) async {
-    final base = 'users/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
     final updates = <String, dynamic>{
       '$base/documents/$documentId': null,
       '$base/readingProgress/$documentId': null,
@@ -159,7 +160,7 @@ class FirebaseSyncService {
   ) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
-    final base = 'users/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
 
     WorkspaceTab? existing;
     for (final t in existingTabs.values) {
@@ -214,7 +215,7 @@ class FirebaseSyncService {
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
-    final base = 'users/$uid/workspaces/$defaultWorkspaceId';
+    final base = '$syncPdfRoot/$uid/workspaces/$defaultWorkspaceId';
 
     final updates = <String, dynamic>{
       '$base/tabs/$tabId': null,

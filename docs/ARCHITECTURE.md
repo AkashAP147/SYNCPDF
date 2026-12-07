@@ -42,8 +42,9 @@ SYNCPDF is a cross-device cloud PDF workspace consisting of:
 ## 4. Firebase Realtime Database Schema
 
 ```text
-users/
-  {uid}/
+syncpdf/
+  users/
+    {uid}/
     profile/
       displayName: string
       email: string

@@ -22,11 +22,12 @@ import {
 } from '@/types/workspace';
 
 export const DEFAULT_WORKSPACE_ID = 'default';
+const SYNCPDF_ROOT = 'syncpdf/users';
 
 function workspaceRef(uid: string, path = ''): DatabaseReference {
   const db = getFirebaseDb();
   const suffix = path ? `/${path}` : '';
-  return ref(db, `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}${suffix}`);
+  return ref(db, `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}${suffix}`);
 }
 
 export function createEmptyWorkspace(): WorkspaceState {
@@ -54,7 +55,7 @@ export async function ensureUserAndWorkspace(
 ): Promise<void> {
   const db = getFirebaseDb();
   const now = Date.now();
-  const profileRef = ref(db, `users/${user.uid}/profile`);
+  const profileRef = ref(db, `${SYNCPDF_ROOT}/${user.uid}/profile`);
   await update(profileRef, {
     displayName: user.displayName || 'SYNCPDF User',
     email: user.email || '',
@@ -63,7 +64,7 @@ export async function ensureUserAndWorkspace(
   });
 
   if (googleAccountId) {
-    await update(ref(db, `users/${user.uid}/connectedAccounts/googleDrive`), {
+    await update(ref(db, `${SYNCPDF_ROOT}/${user.uid}/connectedAccounts/googleDrive`), {
       connected: true,
       email: user.email || '',
       googleAccountId,
@@ -177,7 +178,7 @@ export async function removeDocumentFromWorkspace(
 ): Promise<void> {
   const db = getFirebaseDb();
   const updates: Record<string, unknown> = {};
-  const base = `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
 
   updates[`${base}/documents/${documentId}`] = null;
   updates[`${base}/readingProgress/${documentId}`] = null;
@@ -220,7 +221,7 @@ export async function openDocumentTab(
   const now = Date.now();
   const deviceId = getDeviceId();
   const db = getFirebaseDb();
-  const base = `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
 
   const existingTab = Object.values(existingTabs).find(
     (t) => t.documentId === documentId
@@ -263,7 +264,7 @@ export async function closeTab(
   currentActiveDocumentId: string | null
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
   const closing = existingTabs[tabId];
   if (!closing) return;
 
@@ -299,7 +300,7 @@ export async function reorderTabs(
   orderedTabIds: string[]
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
   const now = Date.now();
   const deviceId = getDeviceId();
 
@@ -318,7 +319,7 @@ export async function setActiveDocument(
   documentId: string | null
 ): Promise<void> {
   const db = getFirebaseDb();
-  const base = `users/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${DEFAULT_WORKSPACE_ID}`;
   const now = Date.now();
   const deviceId = getDeviceId();
 

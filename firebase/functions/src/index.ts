@@ -66,13 +66,13 @@ export const exchangeDriveAuthCode = onCall(
     const db = admin.database();
 
     if (data.refresh_token) {
-      await db.ref(`users/${uid}/connectedAccounts/googleDriveSecrets`).set({
+      await db.ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets`).set({
         refreshToken: data.refresh_token,
         updatedAt: now,
       });
     }
 
-    await db.ref(`users/${uid}/connectedAccounts/googleDrive`).update({
+    await db.ref(`syncpdf/users/${uid}/connectedAccounts/googleDrive`).update({
       connected: true,
       updatedAt: now,
     });
@@ -103,7 +103,7 @@ export const refreshDriveAccessToken = onCall(
     const uid = request.auth.uid;
     const snap = await admin
       .database()
-      .ref(`users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
+      .ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
       .get();
 
     const refreshToken = snap.val() as string | null;
