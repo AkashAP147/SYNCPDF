@@ -406,7 +406,8 @@ export function PdfReader({
       const container = containerRef.current;
       if (container && container.scrollHeight > 0) {
         pendingScrollRatioRef.current =
-          container.scrollTop / container.scrollHeight;
+          (container.scrollTop + container.clientHeight / 2) /
+          container.scrollHeight;
       }
 
       zoomingLockRef.current = true;
@@ -429,15 +430,16 @@ export function PdfReader({
   const pendingScrollRatioRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     const target = pagesContainerRef.current;
-    if (target && target.style.transform) {
+    if (target && (target.style.transform || target.style.transformOrigin)) {
       target.style.transform = '';
+      target.style.transformOrigin = '';
       target.style.willChange = '';
     }
     const ratio = pendingScrollRatioRef.current;
     if (ratio !== null && containerRef.current) {
       pendingScrollRatioRef.current = null;
-      containerRef.current.scrollTop =
-        ratio * containerRef.current.scrollHeight;
+      const el = containerRef.current;
+      el.scrollTop = Math.max(0, ratio * el.scrollHeight - el.clientHeight / 2);
     }
   }, [zoom, fitMode]);
 
@@ -456,6 +458,10 @@ export function PdfReader({
     const applyLiveTransform = (ratio: number) => {
       const target = pagesContainerRef.current;
       if (!target) return;
+      if (!target.style.transformOrigin) {
+        const originY = el.scrollTop + el.clientHeight / 2;
+        target.style.transformOrigin = `50% ${originY}px`;
+      }
       target.style.willChange = 'transform';
       target.style.transform = ratio === 1 ? '' : `scale(${ratio})`;
     };
@@ -468,6 +474,7 @@ export function PdfReader({
         const target = pagesContainerRef.current;
         if (target) {
           target.style.transform = '';
+          target.style.transformOrigin = '';
           target.style.willChange = '';
         }
         return;
