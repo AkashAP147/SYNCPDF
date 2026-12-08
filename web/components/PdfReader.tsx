@@ -633,7 +633,7 @@ export function PdfReader({
       }`}
     >
       {/* Reader Toolbar */}
-      <div className="min-h-12 px-2 sm:px-3 py-1 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 overflow-x-auto">
+      <div className="min-h-12 px-2 sm:px-3 py-1.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Page Navigation */}
         <div className="flex items-center gap-1.5">
           <button

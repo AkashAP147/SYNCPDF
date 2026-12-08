@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Folder,
   ChevronDown,
+  Download,
 } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AuthScreen } from './AuthScreen';
@@ -24,6 +25,7 @@ import { TabBar } from './TabBar';
 import { DashboardView } from './DashboardView';
 import { PdfReader } from './PdfReader';
 import { DrivePickerModal } from './DrivePickerModal';
+import { PwaInstallBanner, usePwaInstall } from './PwaInstallBanner';
 import {
   addAnnotation,
   addBookmark,
@@ -71,6 +73,8 @@ export function WorkspaceShell() {
   );
   const [sidebarTab, setSidebarTab] = useState<'docs' | 'bookmarks' | 'notes'>('docs');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [driveMenuOpen, setDriveMenuOpen] = useState(false);
+  const { canInstall, promptInstall } = usePwaInstall();
   const [liveFollow, setLiveFollow] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem('syncpdf_live_follow') === '1';
@@ -168,9 +172,10 @@ export function WorkspaceShell() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
+    <div className="h-dvh flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
+      <PwaInstallBanner />
       {/* Top Application Bar */}
-      <header className="h-12 px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shrink-0">
+      <header className="h-12 px-2.5 sm:px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -268,11 +273,24 @@ export function WorkspaceShell() {
             </span>
           </button>
 
-          {/* Drive Connection Pill with Hover Gmail Info & Account Switch */}
+          {/* Install App Button (when browser supports PWA install) */}
+          {canInstall && (
+            <button
+              type="button"
+              onClick={promptInstall}
+              title="Install SYNCPDF App"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-500 transition cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Install</span>
+            </button>
+          )}
+
+          {/* Drive Connection Pill with Tap/Hover Gmail Info & Account Switch */}
           <div className="relative group">
             <button
               type="button"
-              onClick={reconnectDrive}
+              onClick={() => setDriveMenuOpen((v) => !v)}
               title={
                 driveConnected && driveEmail
                   ? `Connected to ${driveEmail}`
@@ -290,7 +308,11 @@ export function WorkspaceShell() {
               </span>
             </button>
 
-            <div className="hidden group-hover:block absolute right-0 top-full pt-1.5 z-50 w-64">
+            <div
+              className={`${
+                driveMenuOpen ? 'block' : 'hidden group-hover:block'
+              } absolute right-0 top-full pt-1.5 z-50 w-64`}
+            >
               <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-lg p-3 text-xs space-y-2.5">
                 <div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -299,12 +321,15 @@ export function WorkspaceShell() {
                   <p className="font-medium truncate mt-0.5">
                     {driveConnected
                       ? driveEmail || user.email || 'Google Account'
-                      : 'Click below to connect a Gmail account'}
+                      : 'Tap below to connect a Gmail account'}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={reconnectDrive}
+                  onClick={() => {
+                    setDriveMenuOpen(false);
+                    reconnectDrive();
+                  }}
                   className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-medium hover:opacity-90 transition cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" />
