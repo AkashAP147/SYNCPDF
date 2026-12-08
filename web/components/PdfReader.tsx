@@ -892,7 +892,7 @@ export function PdfReader({
       {/* PDF Viewport */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto p-2 sm:p-6 flex flex-col items-center gap-3 sm:gap-4 touch-pan-x touch-pan-y overscroll-contain"
+        className="flex-1 min-h-0 overflow-auto p-1.5 sm:p-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-3 sm:gap-4 touch-pan-x touch-pan-y overscroll-contain"
       >
         {status === 'checking' || status === 'loading' ? (
           <div className="py-24 flex flex-col items-center gap-3 text-zinc-500">
