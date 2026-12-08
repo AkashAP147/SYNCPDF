@@ -476,7 +476,7 @@ export function PdfReader({
 
   const changeZoom = useCallback(
     (nextZoom: number, nextFitMode: FitMode = 'custom') => {
-      const clamped = Math.min(Math.max(0.4, Number(nextZoom.toFixed(2))), 3.0);
+      const clamped = Math.min(Math.max(0.4, Number(nextZoom.toFixed(3))), 3.0);
       const container = containerRef.current;
       const activeEl = pageRefs.current.get(pageRef.current);
       if (container && activeEl && activeEl.offsetHeight > 0) {
@@ -494,17 +494,43 @@ export function PdfReader({
       if (zoomingTimerRef.current) clearTimeout(zoomingTimerRef.current);
       zoomingTimerRef.current = setTimeout(() => {
         zoomingLockRef.current = false;
-      }, 400);
+      }, 450);
 
       setZoom(clamped);
       setFitMode(nextFitMode);
 
       if (numPages) {
-        queueProgressSave(pageRef.current, clamped, nextFitMode, numPages);
+        queueProgressSave(
+          pageRef.current,
+          Number(clamped.toFixed(2)),
+          nextFitMode,
+          numPages
+        );
       }
     },
     [numPages, queueProgressSave]
   );
+
+  const toggleFullscreen = useCallback(() => {
+    const container = containerRef.current;
+    const activeEl = pageRefs.current.get(pageRef.current);
+    if (container && activeEl && activeEl.offsetHeight > 0) {
+      pendingAnchorRef.current = {
+        pageNumber: pageRef.current,
+        offsetRatio:
+          (container.scrollTop +
+            container.clientHeight / 2 -
+            activeEl.offsetTop) /
+          activeEl.offsetHeight,
+      };
+    }
+    zoomingLockRef.current = true;
+    if (zoomingTimerRef.current) clearTimeout(zoomingTimerRef.current);
+    zoomingTimerRef.current = setTimeout(() => {
+      zoomingLockRef.current = false;
+    }, 550);
+    setIsFullscreen((v) => !v);
+  }, []);
 
   // Restore exact scroll position on the active page before browser paint
   useLayoutEffect(() => {
@@ -528,11 +554,13 @@ export function PdfReader({
         );
       }
     }
-  }, [zoom, fitMode, scrollToSection]);
+  }, [zoom, fitMode, isFullscreen, scrollToSection]);
 
-  // Two-finger pinch-to-zoom (rAF-throttled per-page CSS scaling, zero 40k-px GPU layer)
+  // Two-finger pinch-to-zoom (accumulates float deltas smoothly without rounding loss)
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1.15);
+  const wheelTargetZoomRef = useRef<number | null>(null);
+  const wheelResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchRafRef = useRef<number | null>(null);
   const changeZoomRef = useRef(changeZoom);
   changeZoomRef.current = changeZoom;
@@ -554,8 +582,16 @@ export function PdfReader({
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      const base = effectiveScaleRef.current;
-      const next = base * (1 - e.deltaY * 0.004);
+      const current = wheelTargetZoomRef.current ?? effectiveScaleRef.current;
+      const next = Math.min(
+        Math.max(0.4, current * (1 - e.deltaY * 0.004)),
+        3.0
+      );
+      wheelTargetZoomRef.current = next;
+      if (wheelResetTimerRef.current) clearTimeout(wheelResetTimerRef.current);
+      wheelResetTimerRef.current = setTimeout(() => {
+        wheelTargetZoomRef.current = null;
+      }, 250);
       scheduleZoom(next);
     };
 
@@ -660,12 +696,12 @@ export function PdfReader({
         onAddBookmark(page, `Page ${page}`);
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        setIsFullscreen((v) => !v);
+        toggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [changeZoom, goToPage, onAddBookmark, page, zoom]);
+  }, [changeZoom, goToPage, onAddBookmark, page, toggleFullscreen, zoom]);
 
   const handleDownload = async () => {
     const headers = await getDriveAuthHeadersForPdfJs(user);
@@ -884,7 +920,7 @@ export function PdfReader({
           </a>
           <button
             type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
+            onClick={toggleFullscreen}
             title="Toggle fullscreen (F)"
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
@@ -953,7 +989,7 @@ export function PdfReader({
       {/* PDF Viewport */}
       <div
         ref={containerRef}
-        className="flex-1 min-h-0 overflow-auto p-1.5 sm:p-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-3 sm:gap-4 touch-pan-x touch-pan-y overscroll-contain"
+        className="flex-1 min-h-0 overflow-auto p-1.5 sm:p-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] touch-pan-x touch-pan-y overscroll-contain"
       >
         {status === 'checking' || status === 'loading' ? (
           <div className="py-24 flex flex-col items-center gap-3 text-zinc-500">
@@ -1010,7 +1046,7 @@ export function PdfReader({
         ) : pdfDoc ? (
           <div
             ref={pagesContainerRef}
-            className="flex flex-col items-center gap-3 sm:gap-4 origin-top"
+            className="w-fit mx-auto flex flex-col items-center gap-3 sm:gap-4 origin-top"
           >
             {scrollMode ? (
               Array.from({ length: numPages }, (_, idx) => {
