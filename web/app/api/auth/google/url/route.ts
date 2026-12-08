@@ -16,6 +16,8 @@ function resolveAppOrigin(req: Request): string {
 export async function GET(req: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const appUrl = resolveAppOrigin(req);
+  const { searchParams } = new URL(req.url);
+  const mode = searchParams.get('mode') === 'login' ? 'login' : 'drive';
 
   if (!clientId) {
     return NextResponse.json(
@@ -35,6 +37,7 @@ export async function GET(req: Request) {
     scope: 'https://www.googleapis.com/auth/drive.readonly email profile',
     access_type: 'offline',
     prompt: 'select_account',
+    state: mode,
   });
 
   return NextResponse.json({

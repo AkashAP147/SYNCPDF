@@ -20,6 +20,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const code = searchParams.get('code');
   const error = searchParams.get('error');
+  const state = searchParams.get('state') || 'drive';
   const appUrl = resolveAppOrigin(req);
 
   if (error || !code) {
@@ -83,11 +84,11 @@ export async function GET(req: Request) {
     });
   }
 
-  // Mint a Firebase Custom Token so browsers with popups/3rd-party cookies
-  // blocked can sign in seamlessly without a popup.
+  // Only mint a Firebase Custom Token when this OAuth flow was initiated for login.
+  // When state === 'drive', keep the user's currently signed-in SYNCPDF account intact!
   let hashFragment = '';
   const adminApp = getFirebaseAdminApp();
-  if (adminApp) {
+  if (adminApp && state === 'login') {
     try {
       const userInfoRes = await fetch(
         'https://www.googleapis.com/oauth2/v3/userinfo',

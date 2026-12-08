@@ -260,7 +260,7 @@ export function useWorkspace() {
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-blocked') {
-        const urlRes = await fetch('/api/auth/google/url');
+        const urlRes = await fetch('/api/auth/google/url?mode=login');
         if (urlRes.ok) {
           const data = (await urlRes.json()) as { configured?: boolean; url?: string };
           if (data.configured && data.url) {
@@ -284,8 +284,9 @@ export function useWorkspace() {
     setAuthError(null);
     clearClientDriveToken();
     try {
-      // Prefer server-side OAuth code flow if configured, else fallback to popup
-      const urlRes = await fetch('/api/auth/google/url');
+      // Prefer server-side OAuth code flow in 'drive' mode so switching Drive Gmail
+      // does NOT overwrite the user's logged-in SYNCPDF account.
+      const urlRes = await fetch('/api/auth/google/url?mode=drive');
       if (urlRes.ok) {
         const data = (await urlRes.json()) as { configured?: boolean; url?: string };
         if (data.configured && data.url) {
