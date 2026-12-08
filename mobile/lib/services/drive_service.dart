@@ -138,8 +138,14 @@ class DriveService {
       );
     }
     if (res.statusCode == 403) {
+      var detail = 'Permission to this Drive file was revoked.';
+      try {
+        final errJson = jsonDecode(res.body) as Map<String, dynamic>;
+        final msg = (errJson['error'] as Map<String, dynamic>?)?['message'] as String?;
+        if (msg != null && msg.isNotEmpty) detail = msg;
+      } catch (_) {}
       throw DriveException(
-        'Permission to this Drive file was revoked.',
+        detail,
         code: 'PERMISSION_REVOKED',
       );
     }
@@ -159,13 +165,14 @@ class DriveService {
   /// native PDFium rendering. Uses OS temp directory so PDFs are never
   /// permanently duplicated in Firebase Storage.
   Future<File> getTempPdfFile(String driveFileId, String modifiedTime) async {
-    await verifyFileAccessible(driveFileId);
     final tempDir = await getTemporaryDirectory();
     final safeKey = '${driveFileId}_${modifiedTime.hashCode}';
     final cacheFile = File('${tempDir.path}/syncpdf_$safeKey.pdf');
     if (await cacheFile.exists() && await cacheFile.length() > 0) {
       return cacheFile;
     }
+
+    await verifyFileAccessible(driveFileId);
 
     final headers = await getAuthHeaders();
     final uri = Uri.https(
