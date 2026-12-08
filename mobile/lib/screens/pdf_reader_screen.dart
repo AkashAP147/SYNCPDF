@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:provider/provider.dart';
 import '../models/workspace_models.dart';
 import '../providers/workspace_provider.dart';
+import '../services/device_service.dart';
 
 class PdfReaderScreen extends StatefulWidget {
   final String documentId;
@@ -18,26 +20,54 @@ class PdfReaderScreen extends StatefulWidget {
 class _PdfReaderScreenState extends State<PdfReaderScreen>
     with WidgetsBindingObserver {
   final PdfViewerController _controller = PdfViewerController();
+  late final PdfTextSearcher _textSearcher;
+  final TextEditingController _searchCtrl = TextEditingController();
+
   File? _pdfFile;
   bool _loading = true;
   String? _error;
   int _currentPage = 1;
   int _totalPages = 0;
   double _initialScrollRatio = 0.0;
+  double _initialZoom = 1.0;
+  String _deviceId = '';
   Timer? _debounce;
   int _lastLocalSaveAt = 0;
   bool _isProgrammaticScroll = false;
+
+  bool _showChrome = true;
+  bool _searchOpen = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _textSearcher = PdfTextSearcher(_controller)..addListener(_onSearchUpdated);
+    DeviceService.getDeviceId().then((id) {
+      if (mounted) _deviceId = id;
+    });
     _controller.addListener(_onViewerChanged);
     _loadPdf();
   }
 
+  void _onSearchUpdated() {
+    if (mounted) setState(() {});
+  }
+
+  void _toggleChrome() {
+    if (_searchOpen) return;
+    setState(() => _showChrome = !_showChrome);
+    if (_showChrome) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
+  }
+
   void _onViewerChanged() {
-    if (_isProgrammaticScroll || !_controller.isReady || _totalPages <= 0) return;
+    if (_isProgrammaticScroll || !_controller.isReady || _totalPages <= 0) {
+      return;
+    }
     _queueProgressSave(_currentPage, _totalPages);
   }
 
@@ -53,29 +83,39 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     return double.parse(ratio.toStringAsFixed(4));
   }
 
-  Future<void> _scrollToSection(int targetPage, double offsetRatio) async {
+  Future<void> _scrollToSection(
+    int targetPage,
+    double offsetRatio, {
+    double? targetZoom,
+  }) async {
     if (!_controller.isReady) return;
-    final layouts = _controller.layout.pageLayouts;
-    if (targetPage < 1 || targetPage > layouts.length) {
-      await _controller.goToPage(pageNumber: targetPage);
-      return;
-    }
-    final safeRatio = offsetRatio > 1.0 ? 0.0 : offsetRatio.clamp(0.0, 1.0);
-    final pageRect = layouts[targetPage - 1];
-    final targetRect = Rect.fromLTWH(
-      pageRect.left,
-      pageRect.top + safeRatio * pageRect.height,
-      pageRect.width,
-      1.0,
-    );
     _isProgrammaticScroll = true;
     try {
+      if (targetZoom != null &&
+          targetZoom >= 0.4 &&
+          targetZoom <= 3.0 &&
+          (targetZoom - _controller.currentZoom).abs() > 0.05) {
+        await _controller.setZoom(_controller.centerPosition, targetZoom);
+      }
+      final layouts = _controller.layout.pageLayouts;
+      if (targetPage < 1 || targetPage > layouts.length) {
+        await _controller.goToPage(pageNumber: targetPage);
+        return;
+      }
+      final safeRatio = offsetRatio > 1.0 ? 0.0 : offsetRatio.clamp(0.0, 1.0);
+      final pageRect = layouts[targetPage - 1];
+      final targetRect = Rect.fromLTWH(
+        pageRect.left,
+        pageRect.top + safeRatio * pageRect.height,
+        pageRect.width,
+        1.0,
+      );
       await _controller.goToArea(
         rect: targetRect,
         anchor: PdfPageAnchor.top,
       );
     } finally {
-      Future.delayed(const Duration(milliseconds: 300), () {
+      Future.delayed(const Duration(milliseconds: 350), () {
         _isProgrammaticScroll = false;
       });
     }
@@ -101,6 +141,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
       _currentPage = initialProg.page;
       _totalPages = initialProg.totalPages;
       _initialScrollRatio = initialProg.scrollPosition;
+      _initialZoom = initialProg.zoom;
       _lastLocalSaveAt = initialProg.updatedAt;
     }
 
@@ -135,11 +176,15 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   void _flushProgress(int page, int totalPages) {
     if (!mounted) return;
     _lastLocalSaveAt = DateTime.now().millisecondsSinceEpoch;
+    final currentZoom = _controller.isReady
+        ? double.parse(_controller.currentZoom.toStringAsFixed(2))
+        : 1.0;
     context.read<WorkspaceProvider>().saveProgress(
           documentId: widget.documentId,
           page: page,
           totalPages: totalPages,
           scrollPosition: _getCurrentPageOffsetRatio(),
+          zoom: currentZoom,
         );
   }
 
@@ -154,8 +199,12 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
 
   @override
   void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onViewerChanged);
+    _textSearcher.removeListener(_onSearchUpdated);
+    _textSearcher.dispose();
+    _searchCtrl.dispose();
     _debounce?.cancel();
     _flushProgress(_currentPage, _totalPages);
     super.dispose();
@@ -199,52 +248,82 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
                                   itemBuilder: (_, idx) {
                                     final bm = bookmarks[idx];
                                     return ListTile(
-                                      leading: const Icon(Icons.bookmark, color: Colors.amber),
+                                      leading: const Icon(
+                                        Icons.bookmark,
+                                        color: Colors.amber,
+                                      ),
                                       title: Text(bm.title),
                                       subtitle: Text('Page ${bm.page}'),
                                       trailing: IconButton(
                                         icon: const Icon(Icons.delete_outline),
-                                        onPressed: () => p.deleteBookmark(bm.id),
+                                        onPressed: () =>
+                                            p.deleteBookmark(bm.id),
                                       ),
                                       onTap: () {
                                         Navigator.pop(context);
-                                        _controller.goToPage(pageNumber: bm.page);
+                                        _controller.goToPage(
+                                          pageNumber: bm.page,
+                                        );
                                       },
                                     );
                                   },
                                 ),
-                          annotations.isEmpty
-                              ? const Center(child: Text('No notes or highlights yet.'))
-                              : ListView.builder(
-                                  itemCount: annotations.length,
-                                  itemBuilder: (_, idx) {
-                                    final ann = annotations[idx];
-                                    return ListTile(
-                                      leading: Icon(
-                                        ann.type == 'highlight'
-                                            ? Icons.highlight
-                                            : Icons.sticky_note_2,
-                                        color: Colors.indigo,
-                                      ),
-                                      title: Text(
-                                        ann.text.isNotEmpty
-                                            ? ann.text
-                                            : 'Page ${ann.page}',
-                                      ),
-                                      subtitle: Text(
-                                        'Page ${ann.page}${ann.note.isNotEmpty ? ' • ${ann.note}' : ''}',
-                                      ),
-                                      trailing: IconButton(
-                                        icon: const Icon(Icons.delete_outline),
-                                        onPressed: () => p.deleteAnnotation(ann.id),
-                                      ),
-                                      onTap: () {
-                                        Navigator.pop(context);
-                                        _controller.goToPage(pageNumber: ann.page);
-                                      },
-                                    );
+                          Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(context);
+                                    _showAddNoteDialog();
                                   },
+                                  icon: const Icon(Icons.note_add_outlined),
+                                  label: Text('Add Note on Page $_currentPage'),
                                 ),
+                              ),
+                              Expanded(
+                                child: annotations.isEmpty
+                                    ? const Center(
+                                        child: Text('No notes or highlights yet.'),
+                                      )
+                                    : ListView.builder(
+                                        itemCount: annotations.length,
+                                        itemBuilder: (_, idx) {
+                                          final ann = annotations[idx];
+                                          return ListTile(
+                                            leading: Icon(
+                                              ann.type == 'highlight'
+                                                  ? Icons.highlight
+                                                  : Icons.sticky_note_2,
+                                              color: Colors.indigo,
+                                            ),
+                                            title: Text(
+                                              ann.text.isNotEmpty
+                                                  ? ann.text
+                                                  : 'Page ${ann.page}',
+                                            ),
+                                            subtitle: Text(
+                                              'Page ${ann.page}${ann.note.isNotEmpty ? ' • ${ann.note}' : ''}',
+                                            ),
+                                            trailing: IconButton(
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                              ),
+                                              onPressed: () =>
+                                                  p.deleteAnnotation(ann.id),
+                                            ),
+                                            onTap: () {
+                                              Navigator.pop(context);
+                                              _controller.goToPage(
+                                                pageNumber: ann.page,
+                                              );
+                                            },
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -270,7 +349,8 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
           children: [
             TextField(
               controller: textCtrl,
-              decoration: const InputDecoration(labelText: 'Quote / Heading (optional)'),
+              decoration:
+                  const InputDecoration(labelText: 'Quote / Heading (optional)'),
             ),
             TextField(
               controller: noteCtrl,
@@ -309,125 +389,264 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
         provider.workspace.documents[widget.documentId];
     final remoteProg = provider.workspace.readingProgress[widget.documentId];
 
-    // Only auto-jump to exact section while reading if Live Page Sync (Auto-follow) is enabled
+    // Only auto-jump to exact section & zoom from OTHER devices when Live Sync is ON
     if (provider.liveFollow &&
         remoteProg != null &&
+        remoteProg.deviceId != _deviceId &&
         remoteProg.updatedAt > _lastLocalSaveAt &&
         _controller.isReady) {
       _lastLocalSaveAt = remoteProg.updatedAt;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _controller.isReady) {
-          _scrollToSection(remoteProg.page, remoteProg.scrollPosition);
+          _scrollToSection(
+            remoteProg.page,
+            remoteProg.scrollPosition,
+            targetZoom: remoteProg.zoom,
+          );
         }
       });
     }
 
+    final topPadding = MediaQuery.of(context).padding.top;
+
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              doc?.name ?? 'PDF Reader',
-              style: const TextStyle(fontSize: 15),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (_totalPages > 0)
-              Text(
-                'Page $_currentPage of $_totalPages',
-                style: const TextStyle(fontSize: 11),
-              ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.bookmark_add_outlined),
-            tooltip: 'Bookmark page',
-            onPressed: () {
-              provider.addBookmark(
-                widget.documentId,
-                _currentPage,
-                'Page $_currentPage',
-              );
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Bookmarked page $_currentPage')),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.note_add_outlined),
-            tooltip: 'Add note',
-            onPressed: _showAddNoteDialog,
-          ),
-          IconButton(
-            icon: const Icon(Icons.bookmarks_outlined),
-            tooltip: 'Bookmarks & Notes',
-            onPressed: () => _showBookmarksAndNotes(context),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 12),
-                  Text('Loading PDF from Google Drive...'),
-                ],
-              ),
-            )
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: _loading
+                ? const Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.error_outline, size: 48, color: Colors.amber),
-                        const SizedBox(height: 12),
-                        Text(_error!, textAlign: TextAlign.center),
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FilledButton(
-                              onPressed: _loadPdf,
-                              child: const Text('Retry'),
-                            ),
-                            const SizedBox(width: 12),
-                            OutlinedButton(
-                              onPressed: () async {
-                                await provider.removeDocument(widget.documentId);
-                                if (context.mounted) Navigator.pop(context);
-                              },
-                              child: const Text('Remove from Workspace'),
-                            ),
-                          ],
+                        CircularProgressIndicator(),
+                        SizedBox(height: 12),
+                        Text('Loading PDF from Google Drive...'),
+                      ],
+                    ),
+                  )
+                : _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.error_outline,
+                                size: 48,
+                                color: Colors.amber,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(_error!, textAlign: TextAlign.center),
+                              const SizedBox(height: 16),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  FilledButton(
+                                    onPressed: _loadPdf,
+                                    child: const Text('Retry'),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  OutlinedButton(
+                                    onPressed: () async {
+                                      await provider
+                                          .removeDocument(widget.documentId);
+                                      if (context.mounted) {
+                                        Navigator.pop(context);
+                                      }
+                                    },
+                                    child: const Text('Remove from Workspace'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: _toggleChrome,
+                        child: PdfViewer.file(
+                          _pdfFile!.path,
+                          controller: _controller,
+                          params: PdfViewerParams(
+                            pagePaintCallbacks: [
+                              _textSearcher.pageTextMatchPaintCallback,
+                            ],
+                            onViewerReady: (document, controller) {
+                              setState(
+                                () => _totalPages = document.pages.length,
+                              );
+                              if ((_currentPage > 1 ||
+                                      _initialScrollRatio > 0 ||
+                                      (_initialZoom - 1.0).abs() > 0.05) &&
+                                  _currentPage <= document.pages.length) {
+                                _scrollToSection(
+                                  _currentPage,
+                                  _initialScrollRatio,
+                                  targetZoom: _initialZoom,
+                                );
+                              }
+                            },
+                            onPageChanged: (pageNumber) {
+                              if (pageNumber == null || _isProgrammaticScroll) {
+                                return;
+                              }
+                              setState(() => _currentPage = pageNumber);
+                              _queueProgressSave(pageNumber, _totalPages);
+                            },
+                          ),
+                        ),
+                      ),
+          ),
+
+          // Auto-hiding top bar & search bar (toggles on single tap like Google Drive)
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            top: _showChrome ? 0 : -(kToolbarHeight + topPadding + 72),
+            left: 0,
+            right: 0,
+            child: Material(
+              elevation: 2,
+              color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.96),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(height: topPadding),
+                  SizedBox(
+                    height: kToolbarHeight,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                doc?.name ?? 'PDF Reader',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (_totalPages > 0)
+                                Text(
+                                  'Page $_currentPage of $_totalPages',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            _searchOpen ? Icons.search_off : Icons.search,
+                          ),
+                          tooltip: 'Search in PDF',
+                          onPressed: () {
+                            setState(() {
+                              _searchOpen = !_searchOpen;
+                              if (!_searchOpen) {
+                                _searchCtrl.clear();
+                                _textSearcher.resetTextSearch();
+                              }
+                            });
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.bookmark_add_outlined),
+                          tooltip: 'Bookmark page',
+                          onPressed: () {
+                            provider.addBookmark(
+                              widget.documentId,
+                              _currentPage,
+                              'Page $_currentPage',
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Bookmarked page $_currentPage'),
+                              ),
+                            );
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.bookmarks_outlined),
+                          tooltip: 'Bookmarks & Notes',
+                          onPressed: () => _showBookmarksAndNotes(context),
                         ),
                       ],
                     ),
                   ),
-                )
-              : PdfViewer.file(
-                  _pdfFile!.path,
-                  controller: _controller,
-                  params: PdfViewerParams(
-                    onViewerReady: (document, controller) {
-                      setState(() => _totalPages = document.pages.length);
-                      if ((_currentPage > 1 || _initialScrollRatio > 0) &&
-                          _currentPage <= document.pages.length) {
-                        _scrollToSection(_currentPage, _initialScrollRatio);
-                      }
-                    },
-                    onPageChanged: (pageNumber) {
-                      if (pageNumber == null || _isProgrammaticScroll) return;
-                      setState(() => _currentPage = pageNumber);
-                      _queueProgressSave(pageNumber, _totalPages);
-                    },
-                  ),
-                ),
+                  if (_searchOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _searchCtrl,
+                              autofocus: true,
+                              decoration: const InputDecoration(
+                                hintText: 'Search text in PDF...',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              onSubmitted: (val) {
+                                if (val.trim().isNotEmpty) {
+                                  _textSearcher.startTextSearch(
+                                    val.trim(),
+                                    caseInsensitive: true,
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          if (_textSearcher.matches.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '${(_textSearcher.currentIndex ?? 0) + 1}/${_textSearcher.matches.length}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.keyboard_arrow_up),
+                              onPressed: () => _textSearcher.goToPrevMatch(),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.keyboard_arrow_down),
+                              onPressed: () => _textSearcher.goToNextMatch(),
+                            ),
+                          ] else
+                            IconButton(
+                              icon: const Icon(Icons.arrow_forward),
+                              onPressed: () {
+                                if (_searchCtrl.text.trim().isNotEmpty) {
+                                  _textSearcher.startTextSearch(
+                                    _searchCtrl.text.trim(),
+                                    caseInsensitive: true,
+                                  );
+                                }
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

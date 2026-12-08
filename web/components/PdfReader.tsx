@@ -36,6 +36,7 @@ import {
   getDriveAuthHeadersForPdfJs,
 } from '@/services/driveClient';
 import { getCachedPdfBytes, setCachedPdfBytes } from '@/lib/pdfCache';
+import { getDeviceId } from '@/lib/device';
 import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import { PdfPageView } from './PdfPageView';
 
@@ -179,25 +180,28 @@ export function PdfReader({
     []
   );
 
-  // Sync incoming remote progress only when Live Follow is enabled
+  // Sync incoming remote progress only from OTHER devices when Live Follow is enabled
   const lastLocalUpdateRef = useRef<number>(initialProgress?.updatedAt ?? 0);
+  const pendingRemoteScrollRef = useRef<{ page: number; offset: number } | null>(
+    null
+  );
   useEffect(() => {
     if (!liveFollow || !initialProgress) return;
+    if (initialProgress.deviceId === getDeviceId()) return;
     if (initialProgress.updatedAt > lastLocalUpdateRef.current) {
       lastLocalUpdateRef.current = initialProgress.updatedAt;
       setPage(initialProgress.page);
       setPageInput(String(initialProgress.page));
-      setZoom(initialProgress.zoom);
-      setFitMode(initialProgress.fitMode);
+      setZoom(initialProgress.zoom || 1.15);
+      setFitMode(initialProgress.fitMode || 'custom');
       if (scrollMode) {
-        scrollToSection(
-          initialProgress.page,
-          initialProgress.scrollPosition || 0,
-          true
-        );
+        pendingRemoteScrollRef.current = {
+          page: initialProgress.page,
+          offset: initialProgress.scrollPosition || 0,
+        };
       }
     }
-  }, [initialProgress, liveFollow, scrollMode, scrollToSection]);
+  }, [initialProgress, liveFollow, scrollMode]);
 
   const { debounced: debouncedSave, flush: flushSave } = useDebouncedCallback(
     (next: Omit<ReadingProgress, 'deviceId'>) => {
@@ -494,6 +498,12 @@ export function PdfReader({
 
   // Restore exact scroll position on the active page before browser paint
   useLayoutEffect(() => {
+    const remoteTarget = pendingRemoteScrollRef.current;
+    if (remoteTarget) {
+      pendingRemoteScrollRef.current = null;
+      scrollToSection(remoteTarget.page, remoteTarget.offset, true);
+      return;
+    }
     const anchor = pendingAnchorRef.current;
     if (anchor && containerRef.current) {
       pendingAnchorRef.current = null;
@@ -508,7 +518,7 @@ export function PdfReader({
         );
       }
     }
-  }, [zoom, fitMode]);
+  }, [zoom, fitMode, page, scrollToSection]);
 
   // Two-finger pinch-to-zoom (rAF-throttled per-page CSS scaling, zero 40k-px GPU layer)
   const pinchStartDistRef = useRef<number | null>(null);
