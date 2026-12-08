@@ -117,6 +117,8 @@ export function PdfReader({
   });
   const [scrollMode, setScrollMode] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenToolbarVisible, setFullscreenToolbarVisible] = useState(true);
+  const readerRootRef = useRef<HTMLDivElement | null>(null);
 
   // Search inside PDF
   const [searchOpen, setSearchOpen] = useState(false);
@@ -511,7 +513,7 @@ export function PdfReader({
     [numPages, queueProgressSave]
   );
 
-  const toggleFullscreen = useCallback(() => {
+  const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
     const activeEl = pageRefs.current.get(pageRef.current);
     if (container && activeEl && activeEl.offsetHeight > 0) {
@@ -529,7 +531,34 @@ export function PdfReader({
     zoomingTimerRef.current = setTimeout(() => {
       zoomingLockRef.current = false;
     }, 550);
-    setIsFullscreen((v) => !v);
+
+    const entering = !isFullscreen;
+    setIsFullscreen(entering);
+    setFullscreenToolbarVisible(!entering);
+
+    try {
+      if (entering) {
+        if (!window.document.fullscreenElement && readerRootRef.current) {
+          await readerRootRef.current.requestFullscreen();
+        }
+      } else if (window.document.fullscreenElement) {
+        await window.document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if browser blocks Fullscreen API
+    }
+  }, [isFullscreen]);
+
+  // Keep isFullscreen in sync if user presses Escape to exit browser fullscreen
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(window.document.fullscreenElement);
+      setIsFullscreen(active);
+      setFullscreenToolbarVisible(!active);
+    };
+    window.document.addEventListener('fullscreenchange', onFsChange);
+    return () =>
+      window.document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
   // Restore exact scroll position on the active page before browser paint
@@ -725,12 +754,37 @@ export function PdfReader({
 
   return (
     <div
-      className={`flex flex-col flex-1 min-h-0 bg-zinc-100 dark:bg-zinc-950 ${
+      ref={readerRootRef}
+      className={`flex flex-col flex-1 min-h-0 bg-zinc-100 dark:bg-zinc-950 relative ${
         isFullscreen ? 'fixed inset-0 z-50' : ''
       }`}
     >
-      {/* Reader Toolbar */}
-      <div className="min-h-12 px-2 sm:px-3 py-1.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+      {/* Top hover zone in fullscreen to reveal toolbar */}
+      {isFullscreen && !fullscreenToolbarVisible && (
+        <div
+          onMouseEnter={() => setFullscreenToolbarVisible(true)}
+          onClick={() => setFullscreenToolbarVisible(true)}
+          className="fixed top-0 inset-x-0 h-5 z-30 cursor-pointer"
+        />
+      )}
+
+      {/* Reader Toolbar (auto-hides in fullscreen; hover top or tap button to reveal) */}
+      <div
+        onMouseLeave={() => {
+          if (isFullscreen && !searchOpen) {
+            setFullscreenToolbarVisible(false);
+          }
+        }}
+        className={`min-h-12 px-2 sm:px-3 py-1.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shrink-0 transition-all duration-200 ${
+          isFullscreen
+            ? `fixed top-0 inset-x-0 z-40 shadow-md ${
+                fullscreenToolbarVisible
+                  ? 'translate-y-0 opacity-100'
+                  : '-translate-y-full opacity-0 pointer-events-none'
+              }`
+            : ''
+        }`}
+      >
         {/* Page Navigation */}
         <div className="flex items-center gap-1.5">
           <button
@@ -989,6 +1043,11 @@ export function PdfReader({
       {/* PDF Viewport */}
       <div
         ref={containerRef}
+        onClick={() => {
+          if (isFullscreen && !searchOpen) {
+            setFullscreenToolbarVisible((v) => !v);
+          }
+        }}
         className="flex-1 min-h-0 overflow-auto p-1.5 sm:p-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] touch-pan-x touch-pan-y overscroll-contain"
       >
         {status === 'checking' || status === 'loading' ? (
