@@ -17,7 +17,32 @@ class WorkspaceScreen extends StatelessWidget {
       appBar: AppBar(
         title: PopupMenuButton<String>(
           onSelected: (val) async {
-            if (val == '__new__') {
+            if (val == '__rename__') {
+              final ctrl = TextEditingController(text: ws.name);
+              final name = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Rename Workspace'),
+                  content: TextField(
+                    controller: ctrl,
+                    decoration: const InputDecoration(hintText: 'Workspace name'),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              );
+              if (name != null && name.isNotEmpty) {
+                await provider.renameWorkspace(provider.activeWorkspaceId, name);
+              }
+            } else if (val == '__new__') {
               final ctrl = TextEditingController();
               final name = await showDialog<String>(
                 context: context,
@@ -67,6 +92,16 @@ class WorkspaceScreen extends StatelessWidget {
               ),
             ),
             const PopupMenuDivider(),
+            const PopupMenuItem<String>(
+              value: '__rename__',
+              child: Row(
+                children: [
+                  Icon(Icons.edit_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Text('Rename Current Workspace'),
+                ],
+              ),
+            ),
             const PopupMenuItem<String>(
               value: '__new__',
               child: Row(

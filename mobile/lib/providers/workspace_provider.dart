@@ -15,10 +15,13 @@ class WorkspaceProvider extends ChangeNotifier {
   bool _authLoading = true;
   bool _isOnline = true;
   bool _liveFollow = false;
+  String _localTheme = 'system';
   String? _authError;
   String _activeWorkspaceId = FirebaseSyncService.defaultWorkspaceId;
   List<WorkspaceSummary> _workspacesList = [];
   WorkspaceState _workspace = WorkspaceState.empty();
+  int _lastLocalActionAt = 0;
+  bool _initialLoaded = false;
 
   StreamSubscription<User?>? _authSub;
   StreamSubscription<String>? _activeWsIdSub;
@@ -50,7 +53,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   ThemeMode get themeMode {
-    switch (_workspace.settings.theme) {
+    switch (_localTheme) {
       case 'dark':
         return ThemeMode.dark;
       case 'light':
@@ -60,9 +63,14 @@ class WorkspaceProvider extends ChangeNotifier {
     }
   }
 
+  String get currentTheme => _localTheme;
+
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _liveFollow = prefs.getBool('syncpdf_live_follow') ?? false;
+    _localTheme = prefs.getString('syncpdf_theme') ?? 'system';
+    _activeWorkspaceId = prefs.getString('syncpdf_active_workspace_id') ??
+        FirebaseSyncService.defaultWorkspaceId;
 
     _authSub = FirebaseAuth.instance.authStateChanges().listen((nextUser) async {
       _user = nextUser;
@@ -86,15 +94,23 @@ class WorkspaceProvider extends ChangeNotifier {
           : nextUser.uid;
       await _syncService.ensureUserAndWorkspace(nextUser, googleUid);
 
-      _activeWsIdSub =
-          _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
+      _activeWsIdSub = _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
+        if (!_liveFollow && _wsSub != null) return;
         if (_activeWorkspaceId != wsId || _wsSub == null) {
-          _activeWorkspaceId = wsId;
+          final targetId = _liveFollow ? wsId : _activeWorkspaceId;
+          _activeWorkspaceId = targetId;
+          _initialLoaded = false;
           await _wsSub?.cancel();
-          _wsSub =
-              _syncService.watchWorkspace(nextUser.uid, wsId).listen((state) {
-            _workspace = state;
-            notifyListeners();
+          _wsSub = _syncService
+              .watchWorkspace(nextUser.uid, targetId)
+              .listen((state) {
+            final now = DateTime.now().millisecondsSinceEpoch;
+            final isRecentLocal = now - _lastLocalActionAt < 2000;
+            if (!_initialLoaded || _liveFollow || isRecentLocal) {
+              _initialLoaded = true;
+              _workspace = state;
+              notifyListeners();
+            }
           });
           notifyListeners();
         }
@@ -200,15 +216,42 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> switchWorkspace(String workspaceId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
+    _activeWorkspaceId = workspaceId;
+    _initialLoaded = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('syncpdf_active_workspace_id', workspaceId);
     final u = _user;
-    if (u == null) return;
-    await _syncService.switchWorkspace(u.uid, workspaceId);
+    if (u != null) {
+      await _wsSub?.cancel();
+      _wsSub = _syncService.watchWorkspace(u.uid, workspaceId).listen((state) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (!_initialLoaded || _liveFollow || now - _lastLocalActionAt < 2000) {
+          _initialLoaded = true;
+          _workspace = state;
+          notifyListeners();
+        }
+      });
+      if (_liveFollow) {
+        await _syncService.switchWorkspace(u.uid, workspaceId);
+      }
+    }
+    notifyListeners();
   }
 
   Future<void> createWorkspace(String name) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
-    await _syncService.createWorkspace(u.uid, name);
+    final id = await _syncService.createWorkspace(u.uid, name);
+    await switchWorkspace(id);
+  }
+
+  Future<void> renameWorkspace(String workspaceId, String name) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
+    final u = _user;
+    if (u == null) return;
+    await _syncService.renameWorkspace(u.uid, workspaceId, name);
   }
 
   Future<void> addDriveDocuments(List<DriveFileItem> files) async {
@@ -339,9 +382,10 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> updateTheme(String theme) async {
-    final u = _user;
-    if (u == null) return;
-    await _syncService.updateTheme(u.uid, _activeWorkspaceId, theme);
+    _localTheme = theme;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('syncpdf_theme', theme);
   }
 
   @override

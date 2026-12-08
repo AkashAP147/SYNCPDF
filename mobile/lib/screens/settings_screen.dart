@@ -9,7 +9,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<WorkspaceProvider>();
     final user = provider.user;
-    final currentTheme = provider.workspace.settings.theme;
+    final currentTheme = provider.currentTheme;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),

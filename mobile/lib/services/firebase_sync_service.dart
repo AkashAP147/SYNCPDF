@@ -129,6 +129,16 @@ class FirebaseSyncService {
     return id;
   }
 
+  Future<void> renameWorkspace(
+    String uid,
+    String workspaceId,
+    String name,
+  ) async {
+    await _wsRef(uid, workspaceId, 'name').set(
+      name.trim().isEmpty ? 'Untitled Workspace' : name.trim(),
+    );
+  }
+
   Future<void> deleteWorkspace(
     String uid,
     String workspaceId,

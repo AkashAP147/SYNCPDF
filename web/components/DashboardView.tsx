@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Folder,
   FolderPlus,
+  Pencil,
 } from 'lucide-react';
 import { WorkspaceState, WorkspaceSummary } from '@/types/workspace';
 import { formatBytes, formatRelativeTime } from '@/lib/format';
@@ -23,6 +24,7 @@ interface DashboardViewProps {
   workspacesList: WorkspaceSummary[];
   onSwitchWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: (name: string) => Promise<void>;
+  onRenameWorkspace: (workspaceId: string, name: string) => Promise<void>;
   onDeleteWorkspace: (workspaceId: string) => Promise<void>;
   onOpenDocument: (documentId: string) => void;
   onRemoveDocument: (documentId: string) => void;
@@ -35,6 +37,7 @@ export function DashboardView({
   workspacesList,
   onSwitchWorkspace,
   onCreateWorkspace,
+  onRenameWorkspace,
   onDeleteWorkspace,
   onOpenDocument,
   onRemoveDocument,
@@ -184,19 +187,38 @@ export function DashboardView({
                       {ws.docCount} PDFs • {ws.tabCount} open tabs
                     </p>
                   </div>
-                  {workspacesList.length > 1 && (
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDeleteWorkspace(ws.id);
+                        const nextName = window.prompt(
+                          'Rename workspace folder:',
+                          ws.name
+                        );
+                        if (nextName && nextName.trim()) {
+                          onRenameWorkspace(ws.id, nextName.trim());
+                        }
                       }}
-                      title="Delete workspace folder"
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-red-500 cursor-pointer"
+                      title="Rename workspace folder"
+                      className="sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-indigo-500 cursor-pointer"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
-                  )}
+                    {workspacesList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteWorkspace(ws.id);
+                        }}
+                        title="Delete workspace folder"
+                        className="sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

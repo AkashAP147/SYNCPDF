@@ -47,10 +47,36 @@ export function useWorkspace() {
   const configured = useMemo(() => isFirebaseConfigured(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
+  const [liveFollow, setLiveFollow] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('syncpdf_live_follow') === '1';
+  });
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
+    if (typeof window === 'undefined') return DEFAULT_WORKSPACE_ID;
+    return (
+      window.localStorage.getItem('syncpdf_active_workspace_id') ||
+      DEFAULT_WORKSPACE_ID
+    );
+  });
   const [workspacesList, setWorkspacesList] = useState<WorkspaceSummary[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceState>(createEmptyWorkspace);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const lastLocalActionAtRef = useRef<number>(0);
+  const initialSnapshotLoadedRef = useRef<boolean>(false);
+
+  const markLocalAction = useCallback(() => {
+    lastLocalActionAtRef.current = Date.now();
+  }, []);
+
+  const toggleLiveFollow = useCallback(() => {
+    setLiveFollow((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('syncpdf_live_follow', next ? '1' : '0');
+      }
+      return next;
+    });
+  }, []);
   const [isOnline, setIsOnline] = useState(true);
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveEmail, setDriveEmail] = useState<string | null>(null);
@@ -136,9 +162,14 @@ export function useWorkspace() {
 
   useEffect(() => {
     if (!configured || !user) return;
-    const unsubActiveId = subscribeActiveWorkspaceId(user.uid, (wsId) => {
-      setActiveWorkspaceId(wsId);
-    });
+    const unsubActiveId = liveFollow
+      ? subscribeActiveWorkspaceId(user.uid, (wsId) => {
+          setActiveWorkspaceId(wsId);
+          if (typeof window !== 'undefined') {
+            window.localStorage.setItem('syncpdf_active_workspace_id', wsId);
+          }
+        })
+      : () => {};
     const unsubList = subscribeWorkspacesList(user.uid, (list) => {
       setWorkspacesList(list);
     });
@@ -150,17 +181,23 @@ export function useWorkspace() {
       unsubList();
       unsubConn();
     };
-  }, [configured, user]);
+  }, [configured, user, liveFollow]);
 
   useEffect(() => {
     if (!configured || !user) return;
     setWorkspaceLoading(true);
+    initialSnapshotLoadedRef.current = false;
 
     const unsubWs = subscribeWorkspace(
       user.uid,
       activeWorkspaceId,
       (nextState) => {
-        setWorkspace(nextState);
+        const isInitial = !initialSnapshotLoadedRef.current;
+        const isRecentLocal = Date.now() - lastLocalActionAtRef.current < 2000;
+        if (isInitial || liveFollow || isRecentLocal) {
+          initialSnapshotLoadedRef.current = true;
+          setWorkspace(nextState);
+        }
         setWorkspaceLoading(false);
       },
       (err) => {
@@ -172,7 +209,7 @@ export function useWorkspace() {
     return () => {
       unsubWs();
     };
-  }, [configured, user, activeWorkspaceId]);
+  }, [configured, user, activeWorkspaceId, liveFollow]);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string) => {
@@ -338,18 +375,45 @@ export function useWorkspace() {
     configured,
     user,
     authLoading,
+    liveFollow,
+    toggleLiveFollow,
+    markLocalAction,
     activeWorkspaceId,
     workspacesList,
     workspace,
     workspaceLoading,
-    switchWorkspace: (wsId: string) =>
-      user ? switchWorkspace(user.uid, wsId) : Promise.resolve(),
-    createWorkspace: (name: string) =>
-      user ? createWorkspace(user.uid, name) : Promise.resolve(DEFAULT_WORKSPACE_ID),
-    renameWorkspace: (wsId: string, name: string) =>
-      user ? renameWorkspace(user.uid, wsId, name) : Promise.resolve(),
-    deleteWorkspace: (wsId: string, fallbackId: string) =>
-      user ? deleteWorkspace(user.uid, wsId, fallbackId) : Promise.resolve(),
+    switchWorkspace: async (wsId: string) => {
+      markLocalAction();
+      setActiveWorkspaceId(wsId);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('syncpdf_active_workspace_id', wsId);
+      }
+      if (user && liveFollow) {
+        await switchWorkspace(user.uid, wsId);
+      }
+    },
+    createWorkspace: async (name: string) => {
+      markLocalAction();
+      if (!user) return DEFAULT_WORKSPACE_ID;
+      const id = await createWorkspace(user.uid, name);
+      setActiveWorkspaceId(id);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('syncpdf_active_workspace_id', id);
+      }
+      return id;
+    },
+    renameWorkspace: async (wsId: string, name: string) => {
+      markLocalAction();
+      if (user) await renameWorkspace(user.uid, wsId, name);
+    },
+    deleteWorkspace: async (wsId: string, fallbackId: string) => {
+      markLocalAction();
+      setActiveWorkspaceId(fallbackId);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('syncpdf_active_workspace_id', fallbackId);
+      }
+      if (user) await deleteWorkspace(user.uid, wsId, fallbackId);
+    },
     orderedTabs,
     documentsList,
     isOnline,

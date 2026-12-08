@@ -18,6 +18,7 @@ import {
   Folder,
   ChevronDown,
   Download,
+  Pencil,
 } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AuthScreen } from './AuthScreen';
@@ -47,6 +48,9 @@ export function WorkspaceShell() {
     configured,
     user,
     authLoading,
+    liveFollow,
+    toggleLiveFollow,
+    markLocalAction,
     activeWorkspaceId,
     workspacesList,
     workspace,
@@ -59,6 +63,7 @@ export function WorkspaceShell() {
     authError,
     switchWorkspace,
     createWorkspace,
+    renameWorkspace,
     deleteWorkspace,
     signInWithEmail,
     signUpWithEmail,
@@ -76,20 +81,11 @@ export function WorkspaceShell() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [driveMenuOpen, setDriveMenuOpen] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
-  const [liveFollow, setLiveFollow] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem('syncpdf_live_follow') === '1';
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    if (typeof window === 'undefined') return 'system';
+    const saved = window.localStorage.getItem('syncpdf_theme') as ThemeMode | null;
+    return saved || 'system';
   });
-
-  const toggleLiveFollow = () => {
-    setLiveFollow((prev) => {
-      const next = !prev;
-      window.localStorage.setItem('syncpdf_live_follow', next ? '1' : '0');
-      return next;
-    });
-  };
-
-  const theme: ThemeMode = workspace.settings?.theme || 'system';
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -147,6 +143,7 @@ export function WorkspaceShell() {
     : [];
 
   const handleOpenDocument = async (documentId: string) => {
+    markLocalAction();
     await openDocumentTab(user.uid, activeWorkspaceId, documentId, workspace.tabs);
     setViewMode('reader');
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -155,6 +152,7 @@ export function WorkspaceShell() {
   };
 
   const handleAddDriveDocuments = async (files: DriveFileItem[]) => {
+    markLocalAction();
     const accountId = user.providerData[0]?.uid || user.uid;
     for (const f of files) {
       await addDocumentToWorkspace(
@@ -167,9 +165,12 @@ export function WorkspaceShell() {
     }
   };
 
-  const toggleTheme = async () => {
+  const toggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
-    await updateWorkspaceSettings(user.uid, activeWorkspaceId, { theme: next });
+    setTheme(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('syncpdf_theme', next);
+    }
   };
 
   return (
@@ -222,6 +223,22 @@ export function WorkspaceShell() {
                   </button>
                 ))}
                 <div className="border-t border-zinc-200 dark:border-zinc-800 my-1" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = window.prompt(
+                      'Rename current workspace:',
+                      workspace.name || 'My Workspace'
+                    );
+                    if (name && name.trim()) {
+                      renameWorkspace(activeWorkspaceId, name.trim());
+                    }
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Rename Current Workspace
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -385,16 +402,20 @@ export function WorkspaceShell() {
         viewMode={viewMode}
         onSelectDashboard={() => setViewMode('dashboard')}
         onSelectTab={handleOpenDocument}
-        onCloseTab={(tabId) =>
+        onCloseTab={(tabId) => {
+          markLocalAction();
           closeTab(
             user.uid,
             activeWorkspaceId,
             tabId,
             workspace.tabs,
             workspace.activeDocumentId
-          )
-        }
-        onReorderTabs={(ids) => reorderTabs(user.uid, activeWorkspaceId, ids)}
+          );
+        }}
+        onReorderTabs={(ids) => {
+          markLocalAction();
+          reorderTabs(user.uid, activeWorkspaceId, ids);
+        }}
         onOpenDrivePicker={() => setPickerOpen(true)}
       />
 
@@ -649,6 +670,9 @@ export function WorkspaceShell() {
               onSwitchWorkspace={switchWorkspace}
               onCreateWorkspace={async (name) => {
                 await createWorkspace(name);
+              }}
+              onRenameWorkspace={async (wsId, name) => {
+                await renameWorkspace(wsId, name);
               }}
               onDeleteWorkspace={async (wsId) => {
                 const fallback =
