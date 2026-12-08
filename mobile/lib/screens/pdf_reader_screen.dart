@@ -89,17 +89,25 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     double? targetZoom,
   }) async {
     if (!_controller.isReady) return;
+    _debounce?.cancel();
     _isProgrammaticScroll = true;
     try {
       if (targetZoom != null &&
           targetZoom >= 0.4 &&
           targetZoom <= 3.0 &&
           (targetZoom - _controller.currentZoom).abs() > 0.05) {
-        await _controller.setZoom(_controller.centerPosition, targetZoom);
+        await _controller.setZoom(
+          _controller.centerPosition,
+          targetZoom,
+          duration: const Duration(milliseconds: 100),
+        );
       }
       final layouts = _controller.layout.pageLayouts;
       if (targetPage < 1 || targetPage > layouts.length) {
-        await _controller.goToPage(pageNumber: targetPage);
+        await _controller.goToPage(
+          pageNumber: targetPage,
+          duration: const Duration(milliseconds: 100),
+        );
         return;
       }
       final safeRatio = offsetRatio > 1.0 ? 0.0 : offsetRatio.clamp(0.0, 1.0);
@@ -113,9 +121,10 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
       await _controller.goToArea(
         rect: targetRect,
         anchor: PdfPageAnchor.top,
+        duration: const Duration(milliseconds: 100),
       );
     } finally {
-      Future.delayed(const Duration(milliseconds: 350), () {
+      Future.delayed(const Duration(milliseconds: 700), () {
         _isProgrammaticScroll = false;
       });
     }
@@ -167,6 +176,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   }
 
   void _queueProgressSave(int page, int totalPages) {
+    if (!mounted || !context.read<WorkspaceProvider>().liveFollow) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), () {
       _flushProgress(page, totalPages);
@@ -175,17 +185,19 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
 
   void _flushProgress(int page, int totalPages) {
     if (!mounted) return;
+    final provider = context.read<WorkspaceProvider>();
+    if (!provider.liveFollow) return;
     _lastLocalSaveAt = DateTime.now().millisecondsSinceEpoch;
     final currentZoom = _controller.isReady
         ? double.parse(_controller.currentZoom.toStringAsFixed(2))
         : 1.0;
-    context.read<WorkspaceProvider>().saveProgress(
-          documentId: widget.documentId,
-          page: page,
-          totalPages: totalPages,
-          scrollPosition: _getCurrentPageOffsetRatio(),
-          zoom: currentZoom,
-        );
+    provider.saveProgress(
+      documentId: widget.documentId,
+      page: page,
+      totalPages: totalPages,
+      scrollPosition: _getCurrentPageOffsetRatio(),
+      zoom: currentZoom,
+    );
   }
 
   @override
@@ -391,6 +403,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
 
     // Only auto-jump to exact section & zoom from OTHER devices when Live Sync is ON
     if (provider.liveFollow &&
+        _deviceId.isNotEmpty &&
         remoteProg != null &&
         remoteProg.deviceId != _deviceId &&
         remoteProg.updatedAt > _lastLocalSaveAt &&

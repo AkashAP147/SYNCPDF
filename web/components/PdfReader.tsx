@@ -155,11 +155,20 @@ export function PdfReader({
     return Number(Math.min(Math.max(raw, 0), 1).toFixed(4));
   }, []);
 
+  const { debounced: debouncedSave, flush: flushSave, cancel: cancelSave } =
+    useDebouncedCallback((next: Omit<ReadingProgress, 'deviceId'>) => {
+      onSaveProgress(next);
+    }, 600);
+
+  const liveFollowRef = useRef(liveFollow);
+  liveFollowRef.current = liveFollow;
+
   const scrollToSection = useCallback(
     (targetPage: number, offsetRatio: number, smooth: boolean) => {
       const container = containerRef.current;
       const pageEl = pageRefs.current.get(targetPage);
       if (!container || !pageEl) return;
+      cancelSave();
       const safeRatio = offsetRatio > 1 ? 0 : Math.min(Math.max(offsetRatio, 0), 1);
       const targetTop = Math.max(
         0,
@@ -174,10 +183,10 @@ export function PdfReader({
         () => {
           programmaticScrollRef.current = false;
         },
-        smooth ? 450 : 220
+        smooth ? 700 : 300
       );
     },
-    []
+    [cancelSave]
   );
 
   // Sync incoming remote progress only from OTHER devices when Live Follow is enabled
@@ -203,15 +212,9 @@ export function PdfReader({
     }
   }, [initialProgress, liveFollow, scrollMode]);
 
-  const { debounced: debouncedSave, flush: flushSave } = useDebouncedCallback(
-    (next: Omit<ReadingProgress, 'deviceId'>) => {
-      onSaveProgress(next);
-    },
-    600
-  );
-
   const queueProgressSave = useCallback(
     (nextPage: number, nextZoom: number, nextFitMode: FitMode, total: number) => {
+      if (!liveFollowRef.current) return;
       const now = Date.now();
       lastLocalUpdateRef.current = now;
       const offsetRatio = getPageOffsetRatio(nextPage);

@@ -285,6 +285,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> addDriveDocuments(List<DriveFileItem> files) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     final googleId = u.providerData.isNotEmpty
@@ -303,6 +304,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> removeDocument(String documentId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.removeDocument(
@@ -314,6 +316,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> openTab(String documentId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.openDocumentTab(
@@ -325,6 +328,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> closeTab(String tabId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.closeTab(
@@ -357,6 +361,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> addBookmark(String documentId, int page, String title) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.addBookmark(
@@ -369,6 +374,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> deleteBookmark(String bookmarkId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.deleteBookmark(u.uid, _activeWorkspaceId, bookmarkId);
@@ -381,6 +387,7 @@ class WorkspaceProvider extends ChangeNotifier {
     required String text,
     required String note,
   }) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.addAnnotation(
@@ -395,6 +402,7 @@ class WorkspaceProvider extends ChangeNotifier {
   }
 
   Future<void> deleteAnnotation(String annotationId) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
     await _syncService.deleteAnnotation(
