@@ -34,7 +34,8 @@ export async function GET(req: Request) {
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/drive.readonly email profile',
+    scope:
+      'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file email profile',
     access_type: 'offline',
     prompt: 'select_account',
     state: mode,

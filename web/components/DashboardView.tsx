@@ -14,6 +14,7 @@ import {
   Folder,
   FolderPlus,
   Pencil,
+  Upload,
 } from 'lucide-react';
 import { WorkspaceState, WorkspaceSummary } from '@/types/workspace';
 import { formatBytes, formatRelativeTime } from '@/lib/format';
@@ -29,6 +30,7 @@ interface DashboardViewProps {
   onOpenDocument: (documentId: string) => void;
   onRemoveDocument: (documentId: string) => void;
   onOpenDrivePicker: () => void;
+  onUploadFiles: (files: FileList) => void;
 }
 
 export function DashboardView({
@@ -42,6 +44,7 @@ export function DashboardView({
   onOpenDocument,
   onRemoveDocument,
   onOpenDrivePicker,
+  onUploadFiles,
 }: DashboardViewProps) {
   const [search, setSearch] = useState('');
   const [newWsName, setNewWsName] = useState('');
@@ -110,14 +113,32 @@ export function DashboardView({
               Synchronized across desktop and Android • PDFs stored in Google Drive
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenDrivePicker}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-500 transition shadow-xs cursor-pointer shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            Add PDF from Drive
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium hover:opacity-90 transition shadow-xs cursor-pointer">
+              <Upload className="h-4 w-4" />
+              Upload PDF
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    onUploadFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={onOpenDrivePicker}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-500 transition shadow-xs cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Add from Drive
+            </button>
+          </div>
         </div>
 
         {/* Workspace Folders */}

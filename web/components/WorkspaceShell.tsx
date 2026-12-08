@@ -26,6 +26,7 @@ import { TabBar } from './TabBar';
 import { DashboardView } from './DashboardView';
 import { PdfReader } from './PdfReader';
 import { DrivePickerModal } from './DrivePickerModal';
+import { UploadToDriveModal } from './UploadToDriveModal';
 import { PwaInstallBanner, usePwaInstall } from './PwaInstallBanner';
 import { SyncPdfLogo } from './SyncPdfLogo';
 import {
@@ -79,6 +80,9 @@ export function WorkspaceShell() {
   );
   const [sidebarTab, setSidebarTab] = useState<'docs' | 'bookmarks' | 'notes'>('docs');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [driveMenuOpen, setDriveMenuOpen] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -165,6 +169,37 @@ export function WorkspaceShell() {
     }
   };
 
+  const handleUploadedToDrive = async (
+    targetWorkspaceId: string,
+    uploadedFiles: DriveFileItem[]
+  ) => {
+    markLocalAction();
+    const accountId = user.providerData[0]?.uid || user.uid;
+    for (const f of uploadedFiles) {
+      await addDocumentToWorkspace(
+        user.uid,
+        targetWorkspaceId,
+        f,
+        accountId,
+        targetWorkspaceId === activeWorkspaceId ? workspace.documents : {}
+      );
+    }
+    if (targetWorkspaceId !== activeWorkspaceId) {
+      await switchWorkspace(targetWorkspaceId);
+    }
+  };
+
+  const handleFilesSelectedForUpload = (files: FileList | File[]) => {
+    const pdfs = Array.from(files).filter(
+      (f) =>
+        f.type === 'application/pdf' ||
+        f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (pdfs.length === 0) return;
+    setUploadFiles(pdfs);
+    setUploadModalOpen(true);
+  };
+
   const toggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
@@ -174,7 +209,34 @@ export function WorkspaceShell() {
   };
 
   return (
-    <div className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setDragActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        if (e.dataTransfer.files?.length) {
+          handleFilesSelectedForUpload(e.dataTransfer.files);
+        }
+      }}
+      className="h-dvh w-full flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden relative"
+    >
+      {dragActive && (
+        <div className="fixed inset-0 z-50 bg-indigo-600/20 backdrop-blur-xs border-4 border-dashed border-indigo-500 flex items-center justify-center pointer-events-none">
+          <div className="bg-white dark:bg-zinc-900 px-6 py-4 rounded-2xl shadow-2xl text-sm font-semibold">
+            Drop PDF to upload to Google Drive
+          </div>
+        </div>
+      )}
       <PwaInstallBanner />
       {/* Top Application Bar */}
       <header className="h-12 px-2.5 sm:px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
@@ -689,6 +751,7 @@ export function WorkspaceShell() {
                 )
               }
               onOpenDrivePicker={() => setPickerOpen(true)}
+              onUploadFiles={handleFilesSelectedForUpload}
             />
           )}
         </main>
@@ -700,6 +763,20 @@ export function WorkspaceShell() {
         existingDocuments={workspace.documents}
         onClose={() => setPickerOpen(false)}
         onAddDocuments={handleAddDriveDocuments}
+        onReconnectDrive={reconnectDrive}
+      />
+
+      <UploadToDriveModal
+        open={uploadModalOpen}
+        user={user}
+        files={uploadFiles}
+        workspacesList={workspacesList}
+        activeWorkspaceId={activeWorkspaceId}
+        onClose={() => {
+          setUploadModalOpen(false);
+          setUploadFiles([]);
+        }}
+        onUploaded={handleUploadedToDrive}
         onReconnectDrive={reconnectDrive}
       />
     </div>

@@ -20,6 +20,7 @@ class DriveService {
     'email',
     'profile',
     'https://www.googleapis.com/auth/drive.readonly',
+    'https://www.googleapis.com/auth/drive.file',
   ];
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: scopes);
@@ -115,6 +116,84 @@ class DriveService {
         .map((e) => DriveFileItem.fromJson(e as Map<String, dynamic>))
         .toList();
     return files;
+  }
+
+  Future<List<DriveFileItem>> listFolders({String parentId = 'root'}) async {
+    final all = await listPdfs(folderId: parentId);
+    return all.where((f) => f.mimeType == folderMimeType).toList();
+  }
+
+  Future<DriveFileItem> createFolder(
+    String name, {
+    String parentId = 'root',
+  }) async {
+    final headers = await getAuthHeaders();
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
+      'fields': 'id, name, mimeType, modifiedTime',
+      'supportsAllDrives': 'true',
+    });
+    final body = jsonEncode({
+      'name': name.trim(),
+      'mimeType': folderMimeType,
+      if (parentId != 'root') 'parents': [parentId],
+    });
+    final res = await http.post(
+      uri,
+      headers: {...headers, 'Content-Type': 'application/json'},
+      body: body,
+    );
+    if (res.statusCode != 200) {
+      throw DriveException('Failed to create folder (${res.statusCode})');
+    }
+    return DriveFileItem.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<DriveFileItem> uploadPdf(
+    File file,
+    String fileName, {
+    String parentId = 'root',
+  }) async {
+    final headers = await getAuthHeaders();
+    final boundary = 'syncpdf_${DateTime.now().millisecondsSinceEpoch}';
+    final metadata = jsonEncode({
+      'name': fileName,
+      'mimeType': 'application/pdf',
+      if (parentId != 'root') 'parents': [parentId],
+    });
+
+    final fileBytes = await file.readAsBytes();
+    final preamble = utf8.encode(
+      '--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n--$boundary\r\nContent-Type: application/pdf\r\n\r\n',
+    );
+    final epilogue = utf8.encode('\r\n--$boundary--');
+    final bodyBytes = <int>[...preamble, ...fileBytes, ...epilogue];
+
+    final uri = Uri.https('www.googleapis.com', '/upload/drive/v3/files', {
+      'uploadType': 'multipart',
+      'fields': 'id, name, mimeType, size, modifiedTime',
+      'supportsAllDrives': 'true',
+    });
+
+    final res = await http.post(
+      uri,
+      headers: {
+        ...headers,
+        'Content-Type': 'multipart/related; boundary=$boundary',
+      },
+      body: bodyBytes,
+    );
+
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      throw DriveException(
+        'Missing Google Drive upload permission. Please reconnect Drive.',
+        code: 'DRIVE_AUTH_REQUIRED',
+      );
+    }
+    if (res.statusCode != 200) {
+      throw DriveException('Drive upload failed (${res.statusCode})');
+    }
+
+    return DriveFileItem.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   Future<void> verifyFileAccessible(String driveFileId) async {

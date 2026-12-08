@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/workspace_provider.dart';
 import '../widgets/drive_picker_sheet.dart';
+import '../widgets/upload_to_drive_sheet.dart';
 import 'pdf_reader_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -106,16 +107,36 @@ class DashboardScreen extends StatelessWidget {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          showModalBottomSheet(
-            context: context,
-            isScrollControlled: true,
-            builder: (_) => const DrivePickerSheet(),
-          );
-        },
-        icon: const Icon(Icons.add),
-        label: const Text('Add PDF'),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'upload_pdf',
+            tooltip: 'Upload PDF from Phone to Drive',
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => const UploadToDriveSheet(),
+              );
+            },
+            child: const Icon(Icons.upload_file),
+          ),
+          const SizedBox(height: 8),
+          FloatingActionButton.extended(
+            heroTag: 'add_drive_pdf',
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => const DrivePickerSheet(),
+              );
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Add PDF'),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

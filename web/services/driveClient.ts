@@ -136,3 +136,61 @@ export async function getDriveStatus(
   }
   return (await res.json()) as { connected: boolean; email: string | null };
 }
+
+export async function uploadPdfToDrive(
+  user: User,
+  file: File,
+  parentFolderId = 'root'
+): Promise<DriveFileItem> {
+  const headers = await buildAuthHeaders(user);
+  const form = new FormData();
+  form.append('file', file);
+  form.append('parentId', parentFolderId);
+
+  const res = await fetch('/api/drive/upload', {
+    method: 'POST',
+    headers,
+    body: form,
+  });
+
+  const data = (await res.json()) as {
+    file?: DriveFileItem;
+    error?: string;
+    code?: string;
+  };
+  if (!res.ok || !data.file) {
+    const err = new Error(data.error || 'Failed to upload PDF to Google Drive.');
+    (err as Error & { code?: string }).code = data.code;
+    throw err;
+  }
+  return data.file;
+}
+
+export async function createDriveFolder(
+  user: User,
+  name: string,
+  parentId = 'root'
+): Promise<DriveFileItem> {
+  const headers = await buildAuthHeaders(user);
+  const res = await fetch('/api/drive/upload', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      action: 'createFolder',
+      name,
+      parentId,
+    }),
+  });
+
+  const data = (await res.json()) as {
+    folder?: DriveFileItem;
+    error?: string;
+  };
+  if (!res.ok || !data.folder) {
+    throw new Error(data.error || 'Failed to create Google Drive folder.');
+  }
+  return data.folder;
+}

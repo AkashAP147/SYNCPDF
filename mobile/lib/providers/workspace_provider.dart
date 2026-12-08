@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -252,6 +253,35 @@ class WorkspaceProvider extends ChangeNotifier {
     final u = _user;
     if (u == null) return;
     await _syncService.renameWorkspace(u.uid, workspaceId, name);
+  }
+
+  Future<void> uploadPdfToWorkspace({
+    required File file,
+    required String fileName,
+    required String targetWorkspaceId,
+    required String driveParentId,
+  }) async {
+    _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
+    final u = _user;
+    if (u == null) return;
+    final uploaded = await driveService.uploadPdf(
+      file,
+      fileName,
+      parentId: driveParentId,
+    );
+    final googleId = u.providerData.isNotEmpty
+        ? u.providerData.first.uid ?? u.uid
+        : u.uid;
+    await _syncService.addDocument(
+      u.uid,
+      targetWorkspaceId,
+      uploaded,
+      googleId,
+      targetWorkspaceId == _activeWorkspaceId ? _workspace.documents : {},
+    );
+    if (targetWorkspaceId != _activeWorkspaceId) {
+      await switchWorkspace(targetWorkspaceId);
+    }
   }
 
   Future<void> addDriveDocuments(List<DriveFileItem> files) async {

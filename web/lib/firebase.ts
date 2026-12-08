@@ -57,6 +57,7 @@ export function createGoogleAuthProvider(includeDriveScope = true): GoogleAuthPr
   provider.addScope('profile');
   if (includeDriveScope) {
     provider.addScope('https://www.googleapis.com/auth/drive.readonly');
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
   }
   provider.setCustomParameters({
     prompt: 'select_account',
