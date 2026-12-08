@@ -23,14 +23,62 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   String? _error;
   int _currentPage = 1;
   int _totalPages = 0;
+  double _initialScrollRatio = 0.0;
   Timer? _debounce;
   int _lastLocalSaveAt = 0;
+  bool _isProgrammaticScroll = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _controller.addListener(_onViewerChanged);
     _loadPdf();
+  }
+
+  void _onViewerChanged() {
+    if (_isProgrammaticScroll || !_controller.isReady || _totalPages <= 0) return;
+    _queueProgressSave(_currentPage, _totalPages);
+  }
+
+  double _getCurrentPageOffsetRatio() {
+    if (!_controller.isReady) return 0.0;
+    final layouts = _controller.layout.pageLayouts;
+    if (_currentPage < 1 || _currentPage > layouts.length) return 0.0;
+    final pageRect = layouts[_currentPage - 1];
+    if (pageRect.height <= 0) return 0.0;
+    final ratio =
+        ((_controller.visibleRect.top - pageRect.top) / pageRect.height)
+            .clamp(0.0, 1.0);
+    return double.parse(ratio.toStringAsFixed(4));
+  }
+
+  Future<void> _scrollToSection(int targetPage, double offsetRatio) async {
+    if (!_controller.isReady) return;
+    final layouts = _controller.layout.pageLayouts;
+    if (targetPage < 1 || targetPage > layouts.length) {
+      await _controller.goToPage(pageNumber: targetPage);
+      return;
+    }
+    final safeRatio = offsetRatio > 1.0 ? 0.0 : offsetRatio.clamp(0.0, 1.0);
+    final pageRect = layouts[targetPage - 1];
+    final targetRect = Rect.fromLTWH(
+      pageRect.left,
+      pageRect.top + safeRatio * pageRect.height,
+      pageRect.width,
+      1.0,
+    );
+    _isProgrammaticScroll = true;
+    try {
+      await _controller.goToArea(
+        rect: targetRect,
+        anchor: PdfPageAnchor.top,
+      );
+    } finally {
+      Future.delayed(const Duration(milliseconds: 300), () {
+        _isProgrammaticScroll = false;
+      });
+    }
   }
 
   Future<void> _loadPdf() async {
@@ -52,6 +100,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     if (initialProg != null) {
       _currentPage = initialProg.page;
       _totalPages = initialProg.totalPages;
+      _initialScrollRatio = initialProg.scrollPosition;
       _lastLocalSaveAt = initialProg.updatedAt;
     }
 
@@ -90,6 +139,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
           documentId: widget.documentId,
           page: page,
           totalPages: totalPages,
+          scrollPosition: _getCurrentPageOffsetRatio(),
         );
   }
 
@@ -105,6 +155,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_onViewerChanged);
     _debounce?.cancel();
     _flushProgress(_currentPage, _totalPages);
     super.dispose();
@@ -258,16 +309,15 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
         provider.workspace.documents[widget.documentId];
     final remoteProg = provider.workspace.readingProgress[widget.documentId];
 
-    // Only auto-jump while reading if Live Page Sync (Auto-follow) is enabled
+    // Only auto-jump to exact section while reading if Live Page Sync (Auto-follow) is enabled
     if (provider.liveFollow &&
         remoteProg != null &&
         remoteProg.updatedAt > _lastLocalSaveAt &&
-        remoteProg.page != _currentPage &&
         _controller.isReady) {
       _lastLocalSaveAt = remoteProg.updatedAt;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _controller.isReady) {
-          _controller.goToPage(pageNumber: remoteProg.page);
+          _scrollToSection(remoteProg.page, remoteProg.scrollPosition);
         }
       });
     }
@@ -366,12 +416,13 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
                   params: PdfViewerParams(
                     onViewerReady: (document, controller) {
                       setState(() => _totalPages = document.pages.length);
-                      if (_currentPage > 1 && _currentPage <= document.pages.length) {
-                        controller.goToPage(pageNumber: _currentPage);
+                      if ((_currentPage > 1 || _initialScrollRatio > 0) &&
+                          _currentPage <= document.pages.length) {
+                        _scrollToSection(_currentPage, _initialScrollRatio);
                       }
                     },
                     onPageChanged: (pageNumber) {
-                      if (pageNumber == null) return;
+                      if (pageNumber == null || _isProgrammaticScroll) return;
                       setState(() => _currentPage = pageNumber);
                       _queueProgressSave(pageNumber, _totalPages);
                     },

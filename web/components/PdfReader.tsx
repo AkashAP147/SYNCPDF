@@ -143,6 +143,42 @@ export function PdfReader({
     return () => ro.disconnect();
   }, []);
 
+  const initialOffsetRef = useRef(initialProgress?.scrollPosition || 0);
+  initialOffsetRef.current = initialProgress?.scrollPosition || 0;
+
+  const getPageOffsetRatio = useCallback((targetPage: number): number => {
+    const container = containerRef.current;
+    const pageEl = pageRefs.current.get(targetPage);
+    if (!container || !pageEl || pageEl.offsetHeight <= 0) return 0;
+    const raw = (container.scrollTop - pageEl.offsetTop) / pageEl.offsetHeight;
+    return Number(Math.min(Math.max(raw, 0), 1).toFixed(4));
+  }, []);
+
+  const scrollToSection = useCallback(
+    (targetPage: number, offsetRatio: number, smooth: boolean) => {
+      const container = containerRef.current;
+      const pageEl = pageRefs.current.get(targetPage);
+      if (!container || !pageEl) return;
+      const safeRatio = offsetRatio > 1 ? 0 : Math.min(Math.max(offsetRatio, 0), 1);
+      const targetTop = Math.max(
+        0,
+        pageEl.offsetTop + safeRatio * pageEl.offsetHeight
+      );
+      programmaticScrollRef.current = true;
+      container.scrollTo({
+        top: targetTop,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+      setTimeout(
+        () => {
+          programmaticScrollRef.current = false;
+        },
+        smooth ? 450 : 220
+      );
+    },
+    []
+  );
+
   // Sync incoming remote progress only when Live Follow is enabled
   const lastLocalUpdateRef = useRef<number>(initialProgress?.updatedAt ?? 0);
   useEffect(() => {
@@ -154,17 +190,14 @@ export function PdfReader({
       setZoom(initialProgress.zoom);
       setFitMode(initialProgress.fitMode);
       if (scrollMode) {
-        const el = pageRefs.current.get(initialProgress.page);
-        if (el) {
-          programmaticScrollRef.current = true;
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          setTimeout(() => {
-            programmaticScrollRef.current = false;
-          }, 500);
-        }
+        scrollToSection(
+          initialProgress.page,
+          initialProgress.scrollPosition || 0,
+          true
+        );
       }
     }
-  }, [initialProgress, liveFollow, scrollMode]);
+  }, [initialProgress, liveFollow, scrollMode, scrollToSection]);
 
   const { debounced: debouncedSave, flush: flushSave } = useDebouncedCallback(
     (next: Omit<ReadingProgress, 'deviceId'>) => {
@@ -177,18 +210,18 @@ export function PdfReader({
     (nextPage: number, nextZoom: number, nextFitMode: FitMode, total: number) => {
       const now = Date.now();
       lastLocalUpdateRef.current = now;
-      const scrollTop = containerRef.current?.scrollTop ?? 0;
+      const offsetRatio = getPageOffsetRatio(nextPage);
       debouncedSave({
         documentId: doc.id,
         page: nextPage,
         totalPages: total,
-        scrollPosition: scrollTop,
+        scrollPosition: offsetRatio,
         zoom: nextZoom,
         fitMode: nextFitMode,
         updatedAt: now,
       });
     },
-    [debouncedSave, doc.id]
+    [debouncedSave, doc.id, getPageOffsetRatio]
   );
 
   // Flush pending progress on visibility change or unmount
@@ -273,18 +306,11 @@ export function PdfReader({
       setPageInput(String(clampedPage));
       setStatus('ready');
 
-      // Scroll to saved page once page slots mount
-      if (clampedPage > 1) {
+      // Scroll to saved page & section once page slots mount
+      if (clampedPage > 1 || initialOffsetRef.current > 0) {
         setTimeout(() => {
-          const target = pageRefs.current.get(clampedPage);
-          if (target) {
-            programmaticScrollRef.current = true;
-            target.scrollIntoView({ behavior: 'auto', block: 'start' });
-            setTimeout(() => {
-              programmaticScrollRef.current = false;
-            }, 300);
-          }
-        }, 50);
+          scrollToSection(clampedPage, initialOffsetRef.current, false);
+        }, 60);
       }
     } catch (err) {
       setStatus('error');
@@ -389,7 +415,22 @@ export function PdfReader({
     );
 
     pageRefs.current.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
+
+    const onScroll = () => {
+      if (programmaticScrollRef.current || zoomingLockRef.current) return;
+      queueProgressSaveRef.current(
+        pageRef.current,
+        zoomRef.current,
+        fitModeRef.current,
+        numPages
+      );
+    };
+    root.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      root.removeEventListener('scroll', onScroll);
+    };
   }, [scrollMode, status, numPages]);
 
   const goToPage = useCallback(
