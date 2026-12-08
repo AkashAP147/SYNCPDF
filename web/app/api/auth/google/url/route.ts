@@ -1,10 +1,21 @@
 import { NextResponse } from 'next/server';
 
+function resolveAppOrigin(req: Request): string {
+  const urlOrigin = new URL(req.url).origin;
+  const fwdHost = req.headers.get('x-forwarded-host');
+  const fwdProto = req.headers.get('x-forwarded-proto') || 'https';
+  if (fwdHost && !fwdHost.includes('localhost')) {
+    return `${fwdProto}://${fwdHost}`.replace(/\/+$/, '');
+  }
+  if (!urlOrigin.includes('localhost')) {
+    return urlOrigin.replace(/\/+$/, '');
+  }
+  return (process.env.NEXT_PUBLIC_APP_URL || urlOrigin).replace(/\/+$/, '');
+}
+
 export async function GET(req: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL ||
-    new URL(req.url).origin;
+  const appUrl = resolveAppOrigin(req);
 
   if (!clientId) {
     return NextResponse.json(

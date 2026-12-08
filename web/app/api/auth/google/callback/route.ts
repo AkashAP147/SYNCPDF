@@ -3,11 +3,24 @@ import { cookies } from 'next/headers';
 import { DRIVE_ACCESS_COOKIE, DRIVE_REFRESH_COOKIE } from '@/lib/drive-server';
 import { getFirebaseAdminApp } from '@/lib/firebase-admin';
 
+function resolveAppOrigin(req: Request): string {
+  const urlOrigin = new URL(req.url).origin;
+  const fwdHost = req.headers.get('x-forwarded-host');
+  const fwdProto = req.headers.get('x-forwarded-proto') || 'https';
+  if (fwdHost && !fwdHost.includes('localhost')) {
+    return `${fwdProto}://${fwdHost}`.replace(/\/+$/, '');
+  }
+  if (!urlOrigin.includes('localhost')) {
+    return urlOrigin.replace(/\/+$/, '');
+  }
+  return (process.env.NEXT_PUBLIC_APP_URL || urlOrigin).replace(/\/+$/, '');
+}
+
 export async function GET(req: Request) {
-  const { searchParams, origin } = new URL(req.url);
+  const { searchParams } = new URL(req.url);
   const code = searchParams.get('code');
   const error = searchParams.get('error');
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
+  const appUrl = resolveAppOrigin(req);
 
   if (error || !code) {
     return NextResponse.redirect(
