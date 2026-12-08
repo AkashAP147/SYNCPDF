@@ -111,7 +111,6 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   }
 
   void _showBookmarksAndNotes(BuildContext context) {
-    final provider = context.read<WorkspaceProvider>();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -365,7 +364,6 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
                   _pdfFile!.path,
                   controller: _controller,
                   params: PdfViewerParams(
-                    enableTextSelection: true,
                     onViewerReady: (document, controller) {
                       setState(() => _totalPages = document.pages.length);
                       if (_currentPage > 1 && _currentPage <= document.pages.length) {
