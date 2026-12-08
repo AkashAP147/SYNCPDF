@@ -113,6 +113,25 @@ export function subscribeActiveWorkspaceId(
   });
 }
 
+export function subscribeLiveSync(
+  uid: string,
+  onEnabled: (enabled: boolean) => void
+): () => void {
+  const db = getFirebaseDb();
+  const liveRef = ref(db, `${SYNCPDF_ROOT}/${uid}/liveSyncEnabled`);
+  return onValue(liveRef, (snap) => {
+    onEnabled(Boolean(snap.val()));
+  });
+}
+
+export async function setLiveSyncEnabled(
+  uid: string,
+  enabled: boolean
+): Promise<void> {
+  const db = getFirebaseDb();
+  await set(ref(db, `${SYNCPDF_ROOT}/${uid}/liveSyncEnabled`), enabled);
+}
+
 export function subscribeWorkspacesList(
   uid: string,
   onList: (list: WorkspaceSummary[]) => void

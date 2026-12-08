@@ -37,6 +37,9 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
 
   bool _showChrome = true;
   bool _searchOpen = false;
+  Offset? _tapDownPos;
+  DateTime? _tapDownAt;
+  int _activePointers = 0;
 
   @override
   void initState() {
@@ -176,7 +179,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   }
 
   void _queueProgressSave(int page, int totalPages) {
-    if (!mounted || !context.read<WorkspaceProvider>().liveFollow) return;
+    if (!mounted) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), () {
       _flushProgress(page, totalPages);
@@ -186,7 +189,6 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
   void _flushProgress(int page, int totalPages) {
     if (!mounted) return;
     final provider = context.read<WorkspaceProvider>();
-    if (!provider.liveFollow) return;
     _lastLocalSaveAt = DateTime.now().millisecondsSinceEpoch;
     final currentZoom = _controller.isReady
         ? double.parse(_controller.currentZoom.toStringAsFixed(2))
@@ -476,9 +478,39 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
                           ),
                         ),
                       )
-                    : GestureDetector(
+                    : Listener(
                         behavior: HitTestBehavior.translucent,
-                        onTap: _toggleChrome,
+                        onPointerDown: (event) {
+                          _activePointers += 1;
+                          if (_activePointers == 1) {
+                            _tapDownPos = event.position;
+                            _tapDownAt = DateTime.now();
+                          } else {
+                            _tapDownPos = null;
+                          }
+                        },
+                        onPointerUp: (event) {
+                          if (_activePointers == 1 &&
+                              _tapDownPos != null &&
+                              _tapDownAt != null) {
+                            final dist =
+                                (event.position - _tapDownPos!).distance;
+                            final elapsed = DateTime.now()
+                                .difference(_tapDownAt!)
+                                .inMilliseconds;
+                            if (dist < 12 && elapsed < 280) {
+                              _toggleChrome();
+                            }
+                          }
+                          _activePointers =
+                              (_activePointers - 1).clamp(0, 10);
+                          if (_activePointers == 0) _tapDownPos = null;
+                        },
+                        onPointerCancel: (_) {
+                          _activePointers =
+                              (_activePointers - 1).clamp(0, 10);
+                          _tapDownPos = null;
+                        },
                         child: PdfViewer.file(
                           _pdfFile!.path,
                           controller: _controller,

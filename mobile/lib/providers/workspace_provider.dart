@@ -25,6 +25,7 @@ class WorkspaceProvider extends ChangeNotifier {
   bool _initialLoaded = false;
 
   StreamSubscription<User?>? _authSub;
+  StreamSubscription<bool>? _liveSyncSub;
   StreamSubscription<String>? _activeWsIdSub;
   StreamSubscription<List<WorkspaceSummary>>? _wsListSub;
   StreamSubscription<WorkspaceState>? _wsSub;
@@ -77,12 +78,14 @@ class WorkspaceProvider extends ChangeNotifier {
       _user = nextUser;
       _authLoading = false;
 
+      await _liveSyncSub?.cancel();
       await _activeWsIdSub?.cancel();
       await _wsListSub?.cancel();
       await _wsSub?.cancel();
       await _connSub?.cancel();
 
       if (nextUser == null) {
+        _liveFollow = false;
         _workspace = WorkspaceState.empty();
         _workspacesList = [];
         _activeWorkspaceId = FirebaseSyncService.defaultWorkspaceId;
@@ -94,6 +97,13 @@ class WorkspaceProvider extends ChangeNotifier {
           ? nextUser.providerData.first.uid ?? nextUser.uid
           : nextUser.uid;
       await _syncService.ensureUserAndWorkspace(nextUser, googleUid);
+
+      _liveSyncSub = _syncService.watchLiveSync(nextUser.uid).listen((enabled) {
+        if (_liveFollow != enabled) {
+          _liveFollow = enabled;
+          notifyListeners();
+        }
+      });
 
       _activeWsIdSub = _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
         if (!_liveFollow && _wsSub != null) return;
@@ -415,8 +425,10 @@ class WorkspaceProvider extends ChangeNotifier {
   Future<void> setLiveFollow(bool enabled) async {
     _liveFollow = enabled;
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('syncpdf_live_follow', enabled);
+    final u = _user;
+    if (u != null) {
+      await _syncService.setLiveSyncEnabled(u.uid, enabled);
+    }
   }
 
   Future<void> updateTheme(String theme) async {
@@ -429,6 +441,7 @@ class WorkspaceProvider extends ChangeNotifier {
   @override
   void dispose() {
     _authSub?.cancel();
+    _liveSyncSub?.cancel();
     _activeWsIdSub?.cancel();
     _wsListSub?.cancel();
     _wsSub?.cancel();

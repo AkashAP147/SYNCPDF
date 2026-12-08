@@ -33,8 +33,10 @@ import {
   deleteWorkspace,
   ensureUserAndWorkspace,
   renameWorkspace,
+  setLiveSyncEnabled,
   subscribeActiveWorkspaceId,
   subscribeConnectionState,
+  subscribeLiveSync,
   subscribeWorkspace,
   subscribeWorkspacesList,
   switchWorkspace,
@@ -47,10 +49,7 @@ export function useWorkspace() {
   const configured = useMemo(() => isFirebaseConfigured(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [liveFollow, setLiveFollow] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem('syncpdf_live_follow') === '1';
-  });
+  const [liveFollow, setLiveFollow] = useState<boolean>(false);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
     if (typeof window === 'undefined') return DEFAULT_WORKSPACE_ID;
     return (
@@ -71,12 +70,12 @@ export function useWorkspace() {
   const toggleLiveFollow = useCallback(() => {
     setLiveFollow((prev) => {
       const next = !prev;
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('syncpdf_live_follow', next ? '1' : '0');
+      if (user) {
+        void setLiveSyncEnabled(user.uid, next);
       }
       return next;
     });
-  }, []);
+  }, [user]);
   const [isOnline, setIsOnline] = useState(true);
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveEmail, setDriveEmail] = useState<string | null>(null);
@@ -162,6 +161,9 @@ export function useWorkspace() {
 
   useEffect(() => {
     if (!configured || !user) return;
+    const unsubLive = subscribeLiveSync(user.uid, (enabled) => {
+      setLiveFollow(enabled);
+    });
     const unsubActiveId = liveFollow
       ? subscribeActiveWorkspaceId(user.uid, (wsId) => {
           setActiveWorkspaceId(wsId);
@@ -177,6 +179,7 @@ export function useWorkspace() {
       setIsOnline(connected);
     });
     return () => {
+      unsubLive();
       unsubActiveId();
       unsubList();
       unsubConn();

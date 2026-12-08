@@ -72,6 +72,16 @@ class FirebaseSyncService {
     });
   }
 
+  Stream<bool> watchLiveSync(String uid) {
+    return _db.ref('$syncPdfRoot/$uid/liveSyncEnabled').onValue.map((event) {
+      return event.snapshot.value == true;
+    });
+  }
+
+  Future<void> setLiveSyncEnabled(String uid, bool enabled) async {
+    await _db.ref('$syncPdfRoot/$uid/liveSyncEnabled').set(enabled);
+  }
+
   Stream<List<WorkspaceSummary>> watchWorkspacesList(String uid) {
     return _db.ref('$syncPdfRoot/$uid/workspaces').onValue.map((event) {
       final val = event.snapshot.value;

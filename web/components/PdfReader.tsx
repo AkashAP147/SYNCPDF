@@ -160,9 +160,6 @@ export function PdfReader({
       onSaveProgress(next);
     }, 600);
 
-  const liveFollowRef = useRef(liveFollow);
-  liveFollowRef.current = liveFollow;
-
   const scrollToSection = useCallback(
     (targetPage: number, offsetRatio: number, smooth: boolean) => {
       const container = containerRef.current;
@@ -199,22 +196,32 @@ export function PdfReader({
     if (initialProgress.deviceId === getDeviceId()) return;
     if (initialProgress.updatedAt > lastLocalUpdateRef.current) {
       lastLocalUpdateRef.current = initialProgress.updatedAt;
+      const nextZoom = initialProgress.zoom || 1.15;
+      const nextFit = initialProgress.fitMode || 'custom';
+      const zoomChanged = nextZoom !== zoom || nextFit !== fitMode;
       setPage(initialProgress.page);
       setPageInput(String(initialProgress.page));
-      setZoom(initialProgress.zoom || 1.15);
-      setFitMode(initialProgress.fitMode || 'custom');
+      setZoom(nextZoom);
+      setFitMode(nextFit);
       if (scrollMode) {
-        pendingRemoteScrollRef.current = {
-          page: initialProgress.page,
-          offset: initialProgress.scrollPosition || 0,
-        };
+        if (zoomChanged) {
+          pendingRemoteScrollRef.current = {
+            page: initialProgress.page,
+            offset: initialProgress.scrollPosition || 0,
+          };
+        } else {
+          scrollToSection(
+            initialProgress.page,
+            initialProgress.scrollPosition || 0,
+            true
+          );
+        }
       }
     }
-  }, [initialProgress, liveFollow, scrollMode]);
+  }, [initialProgress, liveFollow, scrollMode, scrollToSection, zoom, fitMode]);
 
   const queueProgressSave = useCallback(
     (nextPage: number, nextZoom: number, nextFitMode: FitMode, total: number) => {
-      if (!liveFollowRef.current) return;
       const now = Date.now();
       lastLocalUpdateRef.current = now;
       const offsetRatio = getPageOffsetRatio(nextPage);
@@ -521,7 +528,7 @@ export function PdfReader({
         );
       }
     }
-  }, [zoom, fitMode, page, scrollToSection]);
+  }, [zoom, fitMode, scrollToSection]);
 
   // Two-finger pinch-to-zoom (rAF-throttled per-page CSS scaling, zero 40k-px GPU layer)
   const pinchStartDistRef = useRef<number | null>(null);
@@ -757,7 +764,7 @@ export function PdfReader({
           <div className="h-4 w-px bg-zinc-200 dark:bg-zinc-700 mx-1" />
           <button
             type="button"
-            onClick={() => changeZoom(zoom - 0.15)}
+            onClick={() => changeZoom(effectiveScaleRef.current - 0.15)}
             title="Zoom out (-)"
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
@@ -772,7 +779,7 @@ export function PdfReader({
           </span>
           <button
             type="button"
-            onClick={() => changeZoom(zoom + 0.15)}
+            onClick={() => changeZoom(effectiveScaleRef.current + 0.15)}
             title="Zoom in (+)"
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
