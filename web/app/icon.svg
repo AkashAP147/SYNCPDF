@@ -1,7 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#4f46e5" />
-  <path d="M10 7h8l5 5v13a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" fill="#ffffff" />
-  <path d="M18 7v5h5" fill="#c7d2fe" />
-  <rect x="12" y="15" width="8" height="1.8" rx="0.9" fill="#4f46e5" />
-  <rect x="12" y="19" width="6" height="1.8" rx="0.9" fill="#4f46e5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#7c3aed" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)" />
+  <!-- Document sheet -->
+  <path d="M18 14h18l10 10v24a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="#ffffff" />
+  <path d="M36 14v8a2 2 0 0 0 2 2h8z" fill="#c7d2fe" />
+  <!-- Sync circular arrows inside document -->
+  <path d="M24 34a8 8 0 0 1 13.5-5.7l-2.1 2.1H41v-5.6l-1.9 1.9A10.5 10.5 0 0 0 21.5 34H24z" fill="#4f46e5" />
+  <path d="M40 36a8 8 0 0 1-13.5 5.7l2.1-2.1H23v5.6l1.9-1.9A10.5 10.5 0 0 0 42.5 36H40z" fill="#7c3aed" />
 </svg>

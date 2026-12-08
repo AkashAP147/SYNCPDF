@@ -13,6 +13,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { PwaInstallBanner } from './PwaInstallBanner';
+import { SyncPdfLogo } from './SyncPdfLogo';
 
 interface AuthScreenProps {
   configured: boolean;
@@ -71,9 +72,7 @@ export function AuthScreen({
       <div className="flex-1 flex flex-col justify-center items-center px-4 py-8 sm:py-10">
       <div className="max-w-md w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-xl p-6 sm:p-8 space-y-6">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
-            <FileText className="h-6 w-6" />
-          </div>
+          <SyncPdfLogo className="h-11 w-11 shadow-sm rounded-xl" />
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">SYNCPDF</h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400">

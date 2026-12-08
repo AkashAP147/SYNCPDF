@@ -26,6 +26,7 @@ import { DashboardView } from './DashboardView';
 import { PdfReader } from './PdfReader';
 import { DrivePickerModal } from './DrivePickerModal';
 import { PwaInstallBanner, usePwaInstall } from './PwaInstallBanner';
+import { SyncPdfLogo } from './SyncPdfLogo';
 import {
   addAnnotation,
   addBookmark,
@@ -186,9 +187,7 @@ export function WorkspaceShell() {
             <PanelLeft className="h-4 w-4" />
           </button>
           <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
-              <FileText className="h-4 w-4" />
-            </div>
+            <SyncPdfLogo className="h-7 w-7 rounded-lg" />
             <span className="font-semibold text-sm tracking-tight hidden sm:inline">SYNCPDF</span>
           </div>
 
