@@ -3,6 +3,33 @@ import { verifyFirebaseIdToken } from '@/lib/firebase-admin';
 import { resolveDriveAccessToken } from '@/lib/drive-server';
 
 async function checkPublicDriveLink(fileId: string) {
+  const driveApiKey = process.env.GOOGLE_DRIVE_API_KEY;
+  if (driveApiKey) {
+    const metaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,modifiedTime,trashed&supportsAllDrives=true&key=${encodeURIComponent(driveApiKey)}`,
+      { cache: 'no-store' }
+    );
+    if (metaRes.ok) {
+      const meta = (await metaRes.json()) as {
+        id: string;
+        name: string;
+        mimeType: string;
+        size?: string;
+        modifiedTime: string;
+        trashed?: boolean;
+      };
+      if (!meta.trashed) {
+        return {
+          id: meta.id,
+          name: meta.name,
+          mimeType: meta.mimeType,
+          size: Number(meta.size ?? 0),
+          modifiedTime: meta.modifiedTime,
+        };
+      }
+    }
+  }
+
   const publicUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
   const res = await fetch(publicUrl, {
     method: 'GET',
