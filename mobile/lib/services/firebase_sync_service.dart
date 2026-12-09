@@ -28,6 +28,9 @@ class FirebaseSyncService {
   }
 
   Future<void> ensureUserAndWorkspace(User user, String googleAccountId) async {
+    try {
+      _db.ref('$syncPdfRoot/${user.uid}').keepSynced(true);
+    } catch (_) {}
     final now = DateTime.now().millisecondsSinceEpoch;
     final deviceId = await DeviceService.getDeviceId();
 

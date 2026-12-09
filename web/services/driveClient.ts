@@ -46,17 +46,21 @@ export function extractDriveFileId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  // Match /file/d/<ID> or /d/<ID>
-  const pathMatch = trimmed.match(/\/(?:file\/)?d\/([a-zA-Z0-9_-]{10,})/);
-  if (pathMatch?.[1]) return pathMatch[1];
+  // Extract URL if pasted with surrounding share text (e.g. from WhatsApp/Android)
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  const candidate = urlMatch ? urlMatch[0] : trimmed;
 
-  // Match ?id=<ID> or &id=<ID>
-  const idMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  // Match /d/<ID> (covers /file/d/<ID>, /file/u/0/d/<ID>, /a/domain/file/d/<ID>, docs, etc.)
+  const dMatch = candidate.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (dMatch?.[1]) return dMatch[1];
+
+  // Match ?id=<ID> or &id=<ID> (covers /open?id=, /uc?id=, drive.usercontent.google.com)
+  const idMatch = candidate.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
   if (idMatch?.[1]) return idMatch[1];
 
   // Match raw Drive file ID
-  if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) {
-    return trimmed;
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(candidate)) {
+    return candidate;
   }
 
   return null;

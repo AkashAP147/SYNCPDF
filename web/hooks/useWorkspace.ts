@@ -161,6 +161,21 @@ export function useWorkspace() {
 
   useEffect(() => {
     if (!configured || !user) return;
+
+    // Hydrate cached workspaces list immediately for offline support
+    if (typeof window !== 'undefined') {
+      try {
+        const cachedList = window.localStorage.getItem(
+          `syncpdf_cache_ws_list_${user.uid}`
+        );
+        if (cachedList) {
+          setWorkspacesList(JSON.parse(cachedList) as WorkspaceSummary[]);
+        }
+      } catch {
+        // Ignore corrupt cache
+      }
+    }
+
     const unsubLive = subscribeLiveSync(user.uid, (enabled) => {
       setLiveFollow(enabled);
     });
@@ -174,6 +189,16 @@ export function useWorkspace() {
       : () => {};
     const unsubList = subscribeWorkspacesList(user.uid, (list) => {
       setWorkspacesList(list);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            `syncpdf_cache_ws_list_${user.uid}`,
+            JSON.stringify(list)
+          );
+        } catch {
+          // Ignore quota errors
+        }
+      }
     });
     const unsubConn = subscribeConnectionState((connected) => {
       setIsOnline(connected);
@@ -191,6 +216,20 @@ export function useWorkspace() {
     setWorkspaceLoading(true);
     initialSnapshotLoadedRef.current = false;
 
+    // Hydrate cached workspace immediately so offline/slow connections render at once
+    const cacheKey = `syncpdf_cache_ws_${user.uid}_${activeWorkspaceId}`;
+    if (typeof window !== 'undefined') {
+      try {
+        const cachedWs = window.localStorage.getItem(cacheKey);
+        if (cachedWs) {
+          setWorkspace(JSON.parse(cachedWs) as WorkspaceState);
+          setWorkspaceLoading(false);
+        }
+      } catch {
+        // Ignore corrupt cache
+      }
+    }
+
     const unsubWs = subscribeWorkspace(
       user.uid,
       activeWorkspaceId,
@@ -200,6 +239,13 @@ export function useWorkspace() {
         if (isInitial || liveFollow || isRecentLocal) {
           initialSnapshotLoadedRef.current = true;
           setWorkspace(nextState);
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem(cacheKey, JSON.stringify(nextState));
+            } catch {
+              // Ignore quota errors
+            }
+          }
         }
         setWorkspaceLoading(false);
       },
