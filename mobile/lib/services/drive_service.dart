@@ -240,13 +240,30 @@ class DriveService {
     }
   }
 
-  /// Downloads or returns a temporary cached copy of the Drive PDF for fast
-  /// native PDFium rendering. Uses OS temp directory so PDFs are never
-  /// permanently duplicated in Firebase Storage.
+  Future<Directory> _getCacheDir() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final dir = Directory('${supportDir.path}/syncpdf_pdfs');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<File> _cacheFileFor(String driveFileId, String modifiedTime) async {
+    final dir = await _getCacheDir();
+    final safeId = driveFileId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return File('${dir.path}/$safeId.pdf');
+  }
+
+  Future<bool> isPdfCached(String driveFileId) async {
+    final file = await _cacheFileFor(driveFileId, '');
+    return await file.exists() && await file.length() > 0;
+  }
+
+  /// Returns a persistent local cached copy of the Drive PDF for fast
+  /// native PDFium rendering and full offline reading.
   Future<File> getTempPdfFile(String driveFileId, String modifiedTime) async {
-    final tempDir = await getTemporaryDirectory();
-    final safeKey = '${driveFileId}_${modifiedTime.hashCode}';
-    final cacheFile = File('${tempDir.path}/syncpdf_$safeKey.pdf');
+    final cacheFile = await _cacheFileFor(driveFileId, modifiedTime);
     if (await cacheFile.exists() && await cacheFile.length() > 0) {
       return cacheFile;
     }
@@ -267,13 +284,23 @@ class DriveService {
     return cacheFile;
   }
 
-  Future<void> clearTempCache() async {
-    final tempDir = await getTemporaryDirectory();
-    final entries = tempDir.listSync();
-    for (final entry in entries) {
-      if (entry is File && entry.path.contains('syncpdf_')) {
-        await entry.delete();
+  Future<void> precacheDocuments(List<WorkspaceDocument> docs) async {
+    for (final doc in docs) {
+      try {
+        final already = await isPdfCached(doc.driveFileId);
+        if (!already) {
+          await getTempPdfFile(doc.driveFileId, doc.modifiedTime);
+        }
+      } catch (_) {
+        // Ignore individual background failures (e.g. offline/revoked)
       }
+    }
+  }
+
+  Future<void> clearTempCache() async {
+    final dir = await _getCacheDir();
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
     }
   }
 }

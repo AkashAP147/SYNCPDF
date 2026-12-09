@@ -133,6 +133,11 @@ class WorkspaceProvider extends ChangeNotifier {
               _initialLoaded = true;
               _workspace = state;
               notifyListeners();
+              if (_isOnline) {
+                unawaited(
+                  driveService.precacheDocuments(state.documents.values.toList()),
+                );
+              }
             }
           });
           notifyListeners();

@@ -29,6 +29,7 @@ import { DrivePickerModal } from './DrivePickerModal';
 import { UploadToDriveModal } from './UploadToDriveModal';
 import { PwaInstallBanner, usePwaInstall } from './PwaInstallBanner';
 import { SyncPdfLogo } from './SyncPdfLogo';
+import { precacheWorkspacePdfs } from '@/lib/pdfCache';
 import {
   addAnnotation,
   addBookmark,
@@ -85,6 +86,12 @@ export function WorkspaceShell() {
   const [dragActive, setDragActive] = useState(false);
   const [driveMenuOpen, setDriveMenuOpen] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
+
+  // Automatically download & cache all workspace PDFs in the background while online
+  useEffect(() => {
+    if (!user || !isOnline || documentsList.length === 0) return;
+    void precacheWorkspacePdfs(user, documentsList);
+  }, [user, isOnline, documentsList]);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'system';
     const saved = window.localStorage.getItem('syncpdf_theme') as ThemeMode | null;

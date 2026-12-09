@@ -278,8 +278,20 @@ export function PdfReader({
         setStatus('loading');
         pdfBytes = cached;
       } else {
-        setStatus('checking');
         const currentUser = userRef.current;
+        if (
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          typeof currentUser.getIdToken !== 'function'
+        ) {
+          setStatus('error');
+          setErrorInfo({
+            message:
+              'This PDF is not cached for offline reading yet. Connect to the internet to download it.',
+          });
+          return;
+        }
+
+        setStatus('checking');
         const access = await checkDriveFileAccess(currentUser, doc.driveFileId);
         if (!access.accessible) {
           setStatus('error');
