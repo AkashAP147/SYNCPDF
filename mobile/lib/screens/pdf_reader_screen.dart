@@ -74,6 +74,22 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     _queueProgressSave(_currentPage, _totalPages);
   }
 
+  double _getFitWidthZoom() {
+    if (!_controller.isReady) return 1.0;
+    final layouts = _controller.layout.pageLayouts;
+    if (_currentPage < 1 || _currentPage > layouts.length) return 1.0;
+    final pageW = layouts[_currentPage - 1].width;
+    if (pageW <= 0 || _controller.viewSize.width <= 0) return 1.0;
+    return _controller.viewSize.width / pageW;
+  }
+
+  double _getNormalizedZoom() {
+    if (!_controller.isReady) return 1.0;
+    final fitW = _getFitWidthZoom();
+    if (fitW <= 0) return 1.0;
+    return double.parse((_controller.currentZoom / fitW).clamp(0.4, 3.0).toStringAsFixed(2));
+  }
+
   double _getCurrentPageOffsetRatio() {
     if (!_controller.isReady) return 0.0;
     final layouts = _controller.layout.pageLayouts;
@@ -81,7 +97,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     final pageRect = layouts[_currentPage - 1];
     if (pageRect.height <= 0) return 0.0;
     final ratio =
-        ((_controller.visibleRect.top - pageRect.top) / pageRect.height)
+        ((_controller.visibleRect.center.dy - pageRect.top) / pageRect.height)
             .clamp(0.0, 1.0);
     return double.parse(ratio.toStringAsFixed(4));
   }
@@ -95,15 +111,17 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     _debounce?.cancel();
     _isProgrammaticScroll = true;
     try {
-      if (targetZoom != null &&
-          targetZoom >= 0.4 &&
-          targetZoom <= 3.0 &&
-          (targetZoom - _controller.currentZoom).abs() > 0.05) {
-        await _controller.setZoom(
-          _controller.centerPosition,
-          targetZoom,
-          duration: const Duration(milliseconds: 100),
-        );
+      if (targetZoom != null && targetZoom >= 0.4 && targetZoom <= 3.0) {
+        final currentNorm = _getNormalizedZoom();
+        if ((targetZoom - currentNorm).abs() > 0.12) {
+          final desiredZoom =
+              (_getFitWidthZoom() * targetZoom).clamp(0.3, 5.0);
+          await _controller.setZoom(
+            _controller.centerPosition,
+            desiredZoom,
+            duration: const Duration(milliseconds: 100),
+          );
+        }
       }
       final layouts = _controller.layout.pageLayouts;
       if (targetPage < 1 || targetPage > layouts.length) {
@@ -123,7 +141,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
       );
       await _controller.goToArea(
         rect: targetRect,
-        anchor: PdfPageAnchor.top,
+        anchor: PdfPageAnchor.center,
         duration: const Duration(milliseconds: 100),
       );
     } finally {
@@ -190,15 +208,12 @@ class _PdfReaderScreenState extends State<PdfReaderScreen>
     if (!mounted) return;
     final provider = context.read<WorkspaceProvider>();
     _lastLocalSaveAt = DateTime.now().millisecondsSinceEpoch;
-    final currentZoom = _controller.isReady
-        ? double.parse(_controller.currentZoom.toStringAsFixed(2))
-        : 1.0;
     provider.saveProgress(
       documentId: widget.documentId,
       page: page,
       totalPages: totalPages,
       scrollPosition: _getCurrentPageOffsetRatio(),
-      zoom: currentZoom,
+      zoom: _getNormalizedZoom(),
     );
   }
 

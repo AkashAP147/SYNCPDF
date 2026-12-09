@@ -45,9 +45,19 @@ import { WorkspaceState, WorkspaceSummary } from '@/types/workspace';
 
 let redirectResultPromise: Promise<import('firebase/auth').UserCredential | null> | null = null;
 
+export interface OfflineUserSnapshot {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
+
 export function useWorkspace() {
   const configured = useMemo(() => isFirebaseConfigured(), []);
   const [user, setUser] = useState<User | null>(null);
+  const [offlineUser, setOfflineUser] = useState<OfflineUserSnapshot | null>(
+    null
+  );
   const [authLoading, setAuthLoading] = useState(true);
   const [liveFollow, setLiveFollow] = useState<boolean>(false);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
@@ -87,6 +97,23 @@ export function useWorkspace() {
       setAuthLoading(false);
       setWorkspaceLoading(false);
       return;
+    }
+
+    // Hydrate cached user & workspace immediately if starting offline
+    if (typeof window !== 'undefined') {
+      try {
+        const rawUser = window.localStorage.getItem('syncpdf_cached_user');
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as OfflineUserSnapshot;
+          setOfflineUser(parsed);
+          if (!navigator.onLine) {
+            setAuthLoading(false);
+            setIsOnline(false);
+          }
+        }
+      } catch {
+        // Ignore corrupt cache
+      }
     }
 
     const auth = getFirebaseAuth();
@@ -132,6 +159,10 @@ export function useWorkspace() {
 
       if (!nextUser) {
         initializedUidRef.current = null;
+        setOfflineUser(null);
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem('syncpdf_cached_user');
+        }
         setWorkspace(createEmptyWorkspace());
         setWorkspaceLoading(false);
         setDriveConnected(false);
@@ -139,34 +170,63 @@ export function useWorkspace() {
         return;
       }
 
-      const googleProvider = nextUser.providerData.find(
-        (p) => p.providerId === 'google.com'
-      );
-      if (initializedUidRef.current !== nextUser.uid) {
-        initializedUidRef.current = nextUser.uid;
+      const snapUser: OfflineUserSnapshot = {
+        uid: nextUser.uid,
+        displayName: nextUser.displayName,
+        email: nextUser.email,
+        photoURL: nextUser.photoURL,
+      };
+      setOfflineUser(snapUser);
+      if (typeof window !== 'undefined') {
         try {
-          await ensureUserAndWorkspace(nextUser, googleProvider?.uid);
-        } catch (err) {
-          console.error('Failed to initialize workspace:', err);
+          window.localStorage.setItem(
+            'syncpdf_cached_user',
+            JSON.stringify(snapUser)
+          );
+        } catch {
+          // Ignore quota errors
         }
       }
 
-      const status = await getDriveStatus(nextUser);
-      setDriveConnected(status.connected || Boolean(getClientDriveToken()));
-      setDriveEmail(status.email || googleProvider?.email || null);
+      const googleProvider = nextUser.providerData.find(
+        (p) => p.providerId === 'google.com'
+      );
+      if (
+        initializedUidRef.current !== nextUser.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        initializedUidRef.current = nextUser.uid;
+        void ensureUserAndWorkspace(nextUser, googleProvider?.uid).catch(
+          (err) => {
+            console.error('Failed to initialize workspace:', err);
+          }
+        );
+      }
+
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const status = await getDriveStatus(nextUser);
+          setDriveConnected(status.connected || Boolean(getClientDriveToken()));
+          setDriveEmail(status.email || googleProvider?.email || null);
+        } catch {
+          setDriveConnected(Boolean(getClientDriveToken()));
+        }
+      }
     });
 
     return () => unsubAuth();
   }, [configured]);
 
+  const activeUid = user?.uid ?? offlineUser?.uid ?? null;
+
   useEffect(() => {
-    if (!configured || !user) return;
+    if (!configured || !activeUid) return;
 
     // Hydrate cached workspaces list immediately for offline support
     if (typeof window !== 'undefined') {
       try {
         const cachedList = window.localStorage.getItem(
-          `syncpdf_cache_ws_list_${user.uid}`
+          `syncpdf_cache_ws_list_${activeUid}`
         );
         if (cachedList) {
           setWorkspacesList(JSON.parse(cachedList) as WorkspaceSummary[]);
@@ -176,23 +236,28 @@ export function useWorkspace() {
       }
     }
 
-    const unsubLive = subscribeLiveSync(user.uid, (enabled) => {
+    const onBrowserOffline = () => setIsOnline(false);
+    const onBrowserOnline = () => setIsOnline(true);
+    window.addEventListener('offline', onBrowserOffline);
+    window.addEventListener('online', onBrowserOnline);
+
+    const unsubLive = subscribeLiveSync(activeUid, (enabled) => {
       setLiveFollow(enabled);
     });
     const unsubActiveId = liveFollow
-      ? subscribeActiveWorkspaceId(user.uid, (wsId) => {
+      ? subscribeActiveWorkspaceId(activeUid, (wsId) => {
           setActiveWorkspaceId(wsId);
           if (typeof window !== 'undefined') {
             window.localStorage.setItem('syncpdf_active_workspace_id', wsId);
           }
         })
       : () => {};
-    const unsubList = subscribeWorkspacesList(user.uid, (list) => {
+    const unsubList = subscribeWorkspacesList(activeUid, (list) => {
       setWorkspacesList(list);
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(
-            `syncpdf_cache_ws_list_${user.uid}`,
+            `syncpdf_cache_ws_list_${activeUid}`,
             JSON.stringify(list)
           );
         } catch {
@@ -201,23 +266,25 @@ export function useWorkspace() {
       }
     });
     const unsubConn = subscribeConnectionState((connected) => {
-      setIsOnline(connected);
+      setIsOnline(connected && navigator.onLine);
     });
     return () => {
+      window.removeEventListener('offline', onBrowserOffline);
+      window.removeEventListener('online', onBrowserOnline);
       unsubLive();
       unsubActiveId();
       unsubList();
       unsubConn();
     };
-  }, [configured, user, liveFollow]);
+  }, [configured, activeUid, liveFollow]);
 
   useEffect(() => {
-    if (!configured || !user) return;
+    if (!configured || !activeUid) return;
     setWorkspaceLoading(true);
     initialSnapshotLoadedRef.current = false;
 
     // Hydrate cached workspace immediately so offline/slow connections render at once
-    const cacheKey = `syncpdf_cache_ws_${user.uid}_${activeWorkspaceId}`;
+    const cacheKey = `syncpdf_cache_ws_${activeUid}_${activeWorkspaceId}`;
     if (typeof window !== 'undefined') {
       try {
         const cachedWs = window.localStorage.getItem(cacheKey);
@@ -231,7 +298,7 @@ export function useWorkspace() {
     }
 
     const unsubWs = subscribeWorkspace(
-      user.uid,
+      activeUid,
       activeWorkspaceId,
       (nextState) => {
         const isInitial = !initialSnapshotLoadedRef.current;
@@ -258,7 +325,7 @@ export function useWorkspace() {
     return () => {
       unsubWs();
     };
-  }, [configured, user, activeWorkspaceId, liveFollow]);
+  }, [configured, activeUid, activeWorkspaceId, liveFollow]);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string) => {
@@ -420,9 +487,21 @@ export function useWorkspace() {
     return Object.values(workspace.documents).sort((a, b) => b.addedAt - a.addedAt);
   }, [workspace.documents]);
 
+  const effectiveUser =
+    user ??
+    (offlineUser
+      ? ({
+          uid: offlineUser.uid,
+          displayName: offlineUser.displayName,
+          email: offlineUser.email,
+          photoURL: offlineUser.photoURL,
+          providerData: [],
+        } as unknown as User)
+      : null);
+
   return {
     configured,
-    user,
+    user: effectiveUser,
     authLoading,
     liveFollow,
     toggleLiveFollow,

@@ -74,6 +74,14 @@ class WorkspaceProvider extends ChangeNotifier {
     _activeWorkspaceId = prefs.getString('syncpdf_active_workspace_id') ??
         FirebaseSyncService.defaultWorkspaceId;
 
+    // Immediately surface cached FirebaseAuth user so offline startup never stalls on SplashScreen
+    final initialUser = FirebaseAuth.instance.currentUser;
+    if (initialUser != null) {
+      _user = initialUser;
+      _authLoading = false;
+      notifyListeners();
+    }
+
     _authSub = FirebaseAuth.instance.authStateChanges().listen((nextUser) async {
       _user = nextUser;
       _authLoading = false;
@@ -93,11 +101,14 @@ class WorkspaceProvider extends ChangeNotifier {
         return;
       }
 
+      // Notify immediately so SplashScreen dismisses even when offline
+      notifyListeners();
+
       final googleUid = nextUser.providerData.isNotEmpty
           ? nextUser.providerData.first.uid ?? nextUser.uid
           : nextUser.uid;
-      await _syncService.ensureUserAndWorkspace(nextUser, googleUid);
 
+      // Attach listeners immediately so Firebase RTDB disk cache emits offline
       _liveSyncSub = _syncService.watchLiveSync(nextUser.uid).listen((enabled) {
         if (_liveFollow != enabled) {
           _liveFollow = enabled;
@@ -105,7 +116,8 @@ class WorkspaceProvider extends ChangeNotifier {
         }
       });
 
-      _activeWsIdSub = _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
+      _activeWsIdSub =
+          _syncService.watchActiveWorkspaceId(nextUser.uid).listen((wsId) async {
         if (!_liveFollow && _wsSub != null) return;
         if (_activeWorkspaceId != wsId || _wsSub == null) {
           final targetId = _liveFollow ? wsId : _activeWorkspaceId;
@@ -138,7 +150,12 @@ class WorkspaceProvider extends ChangeNotifier {
         notifyListeners();
       });
 
-      notifyListeners();
+      // Run profile/workspace initialization in background without blocking offline startup
+      unawaited(
+        _syncService
+            .ensureUserAndWorkspace(nextUser, googleUid)
+            .catchError((_) {}),
+      );
     });
   }
 

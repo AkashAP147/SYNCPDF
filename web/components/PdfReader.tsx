@@ -153,7 +153,9 @@ export function PdfReader({
     const container = containerRef.current;
     const pageEl = pageRefs.current.get(targetPage);
     if (!container || !pageEl || pageEl.offsetHeight <= 0) return 0;
-    const raw = (container.scrollTop - pageEl.offsetTop) / pageEl.offsetHeight;
+    const raw =
+      (container.scrollTop + container.clientHeight / 2 - pageEl.offsetTop) /
+      pageEl.offsetHeight;
     return Number(Math.min(Math.max(raw, 0), 1).toFixed(4));
   }, []);
 
@@ -171,7 +173,9 @@ export function PdfReader({
       const safeRatio = offsetRatio > 1 ? 0 : Math.min(Math.max(offsetRatio, 0), 1);
       const targetTop = Math.max(
         0,
-        pageEl.offsetTop + safeRatio * pageEl.offsetHeight
+        pageEl.offsetTop +
+          safeRatio * pageEl.offsetHeight -
+          container.clientHeight / 2
       );
       programmaticScrollRef.current = true;
       container.scrollTo({
