@@ -226,9 +226,9 @@ class WorkspaceScreen extends StatelessWidget {
                       tooltip: 'Close tab',
                       onPressed: () => provider.closeTab(tab.id),
                     ),
-                    onTap: () async {
-                      await provider.openTab(doc.id);
-                      if (!context.mounted) return;
+                    onTap: () {
+                      if (ModalRoute.of(context)?.isCurrent != true) return;
+                      provider.openTab(doc.id);
                       Navigator.push(
                         context,
                         MaterialPageRoute(

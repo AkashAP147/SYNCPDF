@@ -151,8 +151,16 @@ class WorkspaceProvider extends ChangeNotifier {
       });
 
       _connSub = _syncService.watchConnected().listen((connected) {
+        final becameOnline = !_isOnline && connected;
         _isOnline = connected;
         notifyListeners();
+        if (becameOnline && _workspace.documents.isNotEmpty) {
+          unawaited(
+            driveService.precacheDocuments(
+              _workspace.documents.values.toList(),
+            ),
+          );
+        }
       });
 
       // Run profile/workspace initialization in background without blocking offline startup
@@ -351,11 +359,66 @@ class WorkspaceProvider extends ChangeNotifier {
     _lastLocalActionAt = DateTime.now().millisecondsSinceEpoch;
     final u = _user;
     if (u == null) return;
-    await _syncService.openDocumentTab(
-      u.uid,
-      _activeWorkspaceId,
-      documentId,
-      _workspace.tabs,
+
+    // Optimistically update local workspace state so offline taps open immediately
+    // without blocking on Firebase RTDB server acknowledgement.
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updatedTabs = Map<String, WorkspaceTab>.from(_workspace.tabs);
+    WorkspaceTab? existing;
+    for (final t in updatedTabs.values) {
+      if (t.documentId == documentId) {
+        existing = t;
+        break;
+      }
+    }
+    if (existing != null) {
+      updatedTabs[existing.id] = WorkspaceTab(
+        id: existing.id,
+        documentId: existing.documentId,
+        order: existing.order,
+        lastOpenedAt: now,
+        updatedAt: now,
+        updatedByDeviceId: existing.updatedByDeviceId,
+      );
+    } else {
+      var maxOrder = -1;
+      for (final t in updatedTabs.values) {
+        if (t.order > maxOrder) maxOrder = t.order;
+      }
+      final tabId = 'tab_$documentId';
+      updatedTabs[tabId] = WorkspaceTab(
+        id: tabId,
+        documentId: documentId,
+        order: maxOrder + 1,
+        lastOpenedAt: now,
+        updatedAt: now,
+        updatedByDeviceId: '',
+      );
+    }
+
+    final snapshotTabs = Map<String, WorkspaceTab>.from(_workspace.tabs);
+    _workspace = WorkspaceState(
+      name: _workspace.name,
+      documents: _workspace.documents,
+      tabs: updatedTabs,
+      activeDocumentId: documentId,
+      activeDocumentUpdatedAt: now,
+      readingProgress: _workspace.readingProgress,
+      bookmarks: _workspace.bookmarks,
+      annotations: _workspace.annotations,
+      settings: _workspace.settings,
+    );
+    notifyListeners();
+
+    unawaited(
+      _syncService
+          .openDocumentTab(
+            u.uid,
+            _activeWorkspaceId,
+            documentId,
+            snapshotTabs,
+          )
+          .catchError((_) {}),
     );
   }
 

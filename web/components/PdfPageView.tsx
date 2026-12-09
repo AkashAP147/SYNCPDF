@@ -37,6 +37,10 @@ export const PdfPageView = React.memo(function PdfPageView({
   const renderTaskRef = useRef<{ cancel: () => void } | null>(null);
   const textLayerTaskRef = useRef<{ cancel: () => void } | null>(null);
   const [renderedScale, setRenderedScale] = useState<number>(scale);
+  const [pageBaseSize, setPageBaseSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     registerPageRef?.(pageNumber, wrapperRef.current);
@@ -72,6 +76,13 @@ export const PdfPageView = React.memo(function PdfPageView({
           return;
         }
         if (cancelled) return;
+
+        const baseVp = pdfPage.getViewport({ scale: 1 });
+        setPageBaseSize((prev) =>
+          prev && prev.width === baseVp.width && prev.height === baseVp.height
+            ? prev
+            : { width: baseVp.width, height: baseVp.height }
+        );
 
         const outputScale = Math.min(window.devicePixelRatio || 1, 1.5);
         const viewport = pdfPage.getViewport({ scale });
@@ -163,14 +174,16 @@ export const PdfPageView = React.memo(function PdfPageView({
 
   // Smooth GPU-composited CSS scale ratio between drawn canvas and target zoom
   const cssScale = renderedScale > 0 ? scale / renderedScale : 1;
+  const boxWidth = pageBaseSize ? pageBaseSize.width * scale : width;
+  const boxHeight = pageBaseSize ? pageBaseSize.height * scale : height;
 
   return (
     <div
       ref={wrapperRef}
       data-page-number={pageNumber}
       style={{
-        width: `${Math.floor(width)}px`,
-        height: `${Math.floor(height)}px`,
+        width: `${Math.floor(boxWidth)}px`,
+        height: `${Math.floor(boxHeight)}px`,
       }}
       className="relative shadow-xl rounded-sm overflow-hidden bg-white shrink-0"
     >

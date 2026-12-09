@@ -81,9 +81,9 @@ class _DocumentLibraryScreenState extends State<DocumentLibraryScreen> {
                           tooltip: 'Remove from workspace',
                           onPressed: () => provider.removeDocument(doc.id),
                         ),
-                        onTap: () async {
-                          await provider.openTab(doc.id);
-                          if (!context.mounted) return;
+                        onTap: () {
+                          if (ModalRoute.of(context)?.isCurrent != true) return;
+                          provider.openTab(doc.id);
                           Navigator.push(
                             context,
                             MaterialPageRoute(

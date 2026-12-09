@@ -255,17 +255,45 @@ class DriveService {
     return File('${dir.path}/$safeId.pdf');
   }
 
+  bool _isPrecaching = false;
+
+  Future<bool> _isValidPdfFile(File file) async {
+    if (!await file.exists()) return false;
+    final len = await file.length();
+    if (len < 5) return false;
+    try {
+      final raf = await file.open();
+      try {
+        final header = await raf.read(4);
+        return header.length == 4 &&
+            header[0] == 0x25 && // %
+            header[1] == 0x50 && // P
+            header[2] == 0x44 && // D
+            header[3] == 0x46;   // F
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> isPdfCached(String driveFileId) async {
     final file = await _cacheFileFor(driveFileId, '');
-    return await file.exists() && await file.length() > 0;
+    return _isValidPdfFile(file);
   }
 
   /// Returns a persistent local cached copy of the Drive PDF for fast
   /// native PDFium rendering and full offline reading.
   Future<File> getTempPdfFile(String driveFileId, String modifiedTime) async {
     final cacheFile = await _cacheFileFor(driveFileId, modifiedTime);
-    if (await cacheFile.exists() && await cacheFile.length() > 0) {
+    if (await _isValidPdfFile(cacheFile)) {
       return cacheFile;
+    }
+    if (await cacheFile.exists()) {
+      try {
+        await cacheFile.delete();
+      } catch (_) {}
     }
 
     await verifyFileAccessible(driveFileId);
@@ -285,15 +313,24 @@ class DriveService {
   }
 
   Future<void> precacheDocuments(List<WorkspaceDocument> docs) async {
-    for (final doc in docs) {
-      try {
-        final already = await isPdfCached(doc.driveFileId);
-        if (!already) {
-          await getTempPdfFile(doc.driveFileId, doc.modifiedTime);
+    if (_isPrecaching) return;
+    _isPrecaching = true;
+    try {
+      final account =
+          _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
+      if (account == null) return;
+      for (final doc in docs) {
+        try {
+          final already = await isPdfCached(doc.driveFileId);
+          if (!already) {
+            await getTempPdfFile(doc.driveFileId, doc.modifiedTime);
+          }
+        } catch (_) {
+          // Ignore individual background failures (e.g. offline/revoked)
         }
-      } catch (_) {
-        // Ignore individual background failures (e.g. offline/revoked)
       }
+    } finally {
+      _isPrecaching = false;
     }
   }
 

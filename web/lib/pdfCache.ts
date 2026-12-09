@@ -14,6 +14,17 @@ interface CachedPdfRecord {
 }
 
 const memoryCache = new Map<string, Uint8Array>();
+let precacheInFlight: Promise<void> | null = null;
+
+function isValidPdfBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46    // F
+  );
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -64,8 +75,10 @@ export async function getCachedPdfBytes(
         typeof navigator === 'undefined' ? true : navigator.onLine;
       if (!isOnline || !modifiedTime || record.modifiedTime === modifiedTime) {
         const bytes = new Uint8Array(record.bytes);
-        memoryCache.set(memKey, bytes);
-        return bytes.slice(0);
+        if (isValidPdfBytes(bytes)) {
+          memoryCache.set(memKey, bytes);
+          return bytes.slice(0);
+        }
       }
     }
   } catch {
@@ -80,6 +93,7 @@ export async function setCachedPdfBytes(
   modifiedTime: string,
   bytes: Uint8Array
 ): Promise<void> {
+  if (!isValidPdfBytes(bytes)) return;
   const memKey = `${driveFileId}:${modifiedTime || '0'}`;
   const copy = bytes.slice(0);
   memoryCache.set(memKey, copy);
@@ -148,52 +162,59 @@ export async function precacheWorkspacePdfs(
 ): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   if (typeof user.getIdToken !== 'function') return;
+  if (precacheInFlight) return precacheInFlight;
 
-  const total = docs.length;
-  let cachedCount = 0;
-  const toDownload: WorkspaceDocument[] = [];
+  precacheInFlight = (async () => {
+    const total = docs.length;
+    let cachedCount = 0;
+    const toDownload: WorkspaceDocument[] = [];
 
-  for (const doc of docs) {
-    const already = await isPdfCached(doc.driveFileId, doc.modifiedTime);
-    if (already) {
-      cachedCount += 1;
-    } else {
-      toDownload.push(doc);
-    }
-  }
-  onProgress?.(cachedCount, total);
-
-  const concurrency = 2;
-  let index = 0;
-
-  const worker = async () => {
-    while (index < toDownload.length) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      const doc = toDownload[index];
-      index += 1;
-      try {
-        const headers = await getDriveAuthHeadersForPdfJs(user);
-        const res = await fetch(
-          `/api/drive/file/${encodeURIComponent(doc.driveFileId)}`,
-          { headers }
-        );
-        if (res.ok) {
-          const buf = await res.arrayBuffer();
-          await setCachedPdfBytes(
-            doc.driveFileId,
-            doc.modifiedTime,
-            new Uint8Array(buf)
-          );
-          cachedCount += 1;
-          onProgress?.(cachedCount, total);
-        }
-      } catch {
-        // Ignore individual background download failures
+    for (const doc of docs) {
+      const already = await isPdfCached(doc.driveFileId, doc.modifiedTime);
+      if (already) {
+        cachedCount += 1;
+      } else {
+        toDownload.push(doc);
       }
     }
-  };
+    onProgress?.(cachedCount, total);
 
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, toDownload.length) }, worker)
-  );
+    const concurrency = 2;
+    let index = 0;
+
+    const worker = async () => {
+      while (index < toDownload.length) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        const doc = toDownload[index];
+        index += 1;
+        try {
+          const headers = await getDriveAuthHeadersForPdfJs(user);
+          const res = await fetch(
+            `/api/drive/file/${encodeURIComponent(doc.driveFileId)}`,
+            { headers }
+          );
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            await setCachedPdfBytes(
+              doc.driveFileId,
+              doc.modifiedTime,
+              new Uint8Array(buf)
+            );
+            cachedCount += 1;
+            onProgress?.(cachedCount, total);
+          }
+        } catch {
+          // Ignore individual background download failures
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, toDownload.length) }, worker)
+    );
+  })().finally(() => {
+    precacheInFlight = null;
+  });
+
+  return precacheInFlight;
 }

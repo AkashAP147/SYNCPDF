@@ -8,10 +8,10 @@ import 'pdf_reader_screen.dart';
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
-  void _openReader(BuildContext context, String documentId) async {
+  void _openReader(BuildContext context, String documentId) {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     final provider = context.read<WorkspaceProvider>();
-    await provider.openTab(documentId);
-    if (!context.mounted) return;
+    provider.openTab(documentId);
     Navigator.push(
       context,
       MaterialPageRoute(

@@ -53,6 +53,7 @@ export function WorkspaceShell() {
     liveFollow,
     toggleLiveFollow,
     markLocalAction,
+    openTabOptimistic,
     activeWorkspaceId,
     workspacesList,
     workspace,
@@ -153,9 +154,8 @@ export function WorkspaceShell() {
         .sort((a, b) => a.page - b.page)
     : [];
 
-  const handleOpenDocument = async (documentId: string) => {
-    markLocalAction();
-    await openDocumentTab(user.uid, activeWorkspaceId, documentId, workspace.tabs);
+  const handleOpenDocument = (documentId: string) => {
+    openTabOptimistic(documentId);
     setViewMode('reader');
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);

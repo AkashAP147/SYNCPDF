@@ -499,6 +499,66 @@ export function useWorkspace() {
         } as unknown as User)
       : null);
 
+  const openTabOptimistic = useCallback(
+    (documentId: string) => {
+      markLocalAction();
+      const uid = user?.uid ?? offlineUser?.uid;
+      if (!uid) return;
+      const now = Date.now();
+      const snapshotTabs = workspace.tabs;
+      setWorkspace((prev) => {
+        const nextTabs = { ...prev.tabs };
+        const existing = Object.values(nextTabs).find(
+          (t) => t.documentId === documentId
+        );
+        if (existing) {
+          nextTabs[existing.id] = {
+            ...existing,
+            lastOpenedAt: now,
+            updatedAt: now,
+          };
+        } else {
+          const maxOrder = Object.values(nextTabs).reduce(
+            (m, t) => Math.max(m, t.order),
+            -1
+          );
+          const tabId = `tab_${documentId}`;
+          nextTabs[tabId] = {
+            id: tabId,
+            documentId,
+            order: maxOrder + 1,
+            lastOpenedAt: now,
+            updatedAt: now,
+            updatedByDeviceId: '',
+          };
+        }
+        const nextState: WorkspaceState = {
+          ...prev,
+          tabs: nextTabs,
+          activeDocumentId: documentId,
+          activeDocumentUpdatedAt: now,
+        };
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(
+              `syncpdf_cache_ws_${uid}_${activeWorkspaceId}`,
+              JSON.stringify(nextState)
+            );
+          } catch {
+            // Ignore quota errors
+          }
+        }
+        return nextState;
+      });
+      void import('@/services/syncService')
+        .then(({ openDocumentTab }) =>
+          openDocumentTab(uid, activeWorkspaceId, documentId, snapshotTabs)
+        )
+        .catch(() => {});
+    },
+    [activeWorkspaceId, markLocalAction, offlineUser?.uid, user?.uid, workspace.tabs]
+  );
+
   return {
     configured,
     user: effectiveUser,
@@ -506,6 +566,7 @@ export function useWorkspace() {
     liveFollow,
     toggleLiveFollow,
     markLocalAction,
+    openTabOptimistic,
     activeWorkspaceId,
     workspacesList,
     workspace,
