@@ -53,7 +53,9 @@ export const PdfPageView = React.memo(function PdfPageView({
   useEffect(() => {
     if (!shouldRender) {
       lastRenderedDocRef.current = null;
-      setRenderedScale(0);
+      if (renderedScale !== 0) {
+        setRenderedScale(0);
+      }
       return;
     }
     if (lastRenderedDocRef.current === pdfDoc && renderedScale === scale) {
@@ -63,11 +65,15 @@ export const PdfPageView = React.memo(function PdfPageView({
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
     const delay =
-      renderedScale === 0 || renderedScale === scale
-        ? 0
-        : isActivePage
-          ? 120
-          : 320;
+      renderedScale === 0
+        ? isActivePage
+          ? 0
+          : 70
+        : renderedScale === scale
+          ? 0
+          : isActivePage
+            ? 120
+            : 320;
     const timer = setTimeout(() => {
       const render = async () => {
         const visibleCanvas = canvasRef.current;
@@ -176,7 +182,7 @@ export const PdfPageView = React.memo(function PdfPageView({
                 console.error('TextLayer render error:', err);
               }
             }
-          }, isActivePage ? 20 : 120);
+          }, isActivePage ? 120 : 350);
         }
       };
 

@@ -173,7 +173,10 @@ export function PdfReader({
 
   const { debounced: debouncedSave, flush: flushSave, cancel: cancelSave } =
     useDebouncedCallback((next: Omit<ReadingProgress, 'deviceId'>) => {
-      onSaveProgress(next);
+      onSaveProgress({
+        ...next,
+        scrollPosition: getPageOffsetRatio(next.page),
+      });
     }, 600);
 
   const scrollToSection = useCallback(
@@ -244,18 +247,17 @@ export function PdfReader({
     (nextPage: number, nextZoom: number, nextFitMode: FitMode, total: number) => {
       const now = Date.now();
       lastLocalUpdateRef.current = now;
-      const offsetRatio = getPageOffsetRatio(nextPage);
       debouncedSave({
         documentId: doc.id,
         page: nextPage,
         totalPages: total,
-        scrollPosition: offsetRatio,
+        scrollPosition: 0,
         zoom: nextZoom,
         fitMode: nextFitMode,
         updatedAt: now,
       });
     },
-    [debouncedSave, doc.id, getPageOffsetRatio]
+    [debouncedSave, doc.id]
   );
 
   // Flush pending progress on visibility change or unmount
@@ -1064,10 +1066,10 @@ export function PdfReader({
 
       {/* Reading Progress Bar */}
       {numPages > 0 && (
-        <div className="h-0.5 bg-zinc-200 dark:bg-zinc-800 shrink-0">
+        <div className="h-0.5 bg-zinc-200 dark:bg-zinc-800 shrink-0 overflow-hidden">
           <div
-            className="h-full bg-indigo-600 transition-all duration-200"
-            style={{ width: `${Math.round((page / numPages) * 100)}%` }}
+            className="h-full w-full bg-indigo-600 origin-left transition-transform duration-200"
+            style={{ transform: `scaleX(${Math.min(1, Math.max(0, page / numPages))})` }}
           />
         </div>
       )}
