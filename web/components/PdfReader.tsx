@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ChevronLeft,
@@ -39,6 +39,8 @@ import { getCachedPdfBytes, setCachedPdfBytes } from '@/lib/pdfCache';
 import { getDeviceId } from '@/lib/device';
 import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import { PdfPageView } from './PdfPageView';
+
+const EMPTY_ANNOTATIONS: Annotation[] = [];
 
 interface PdfReaderProps {
   user: User;
@@ -80,6 +82,16 @@ export function PdfReader({
   onReconnectDrive,
   onRemoveDocument,
 }: PdfReaderProps) {
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, Annotation[]>();
+    for (const a of annotations) {
+      const list = map.get(a.page);
+      if (list) list.push(a);
+      else map.set(a.page, [a]);
+    }
+    return map;
+  }, [annotations]);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pagesContainerRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -170,6 +182,8 @@ export function PdfReader({
       const pageEl = pageRefs.current.get(targetPage);
       if (!container || !pageEl) return;
       cancelSave();
+      setPage(targetPage);
+      setPageInput(String(targetPage));
       const safeRatio = offsetRatio > 1 ? 0 : Math.min(Math.max(offsetRatio, 0), 1);
       const targetTop = Math.max(
         0,
@@ -340,9 +354,11 @@ export function PdfReader({
 
       // Scroll to saved page & section once page slots mount
       if (clampedPage > 1 || initialOffsetRef.current > 0) {
-        setTimeout(() => {
-          scrollToSection(clampedPage, initialOffsetRef.current, false);
-        }, 60);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            scrollToSection(clampedPage, initialOffsetRef.current, false);
+          });
+        });
       }
     } catch (err) {
       setStatus('error');
@@ -1133,10 +1149,10 @@ export function PdfReader({
                     pageNumber={pNum}
                     isActivePage={pNum === page}
                     scale={effectiveScale}
-                    shouldRender={Math.abs(pNum - page) <= 1}
+                    shouldRender={Math.abs(pNum - page) <= 2}
                     width={pageWidth}
                     height={pageHeight}
-                    annotations={annotations.filter((a) => a.page === pNum)}
+                    annotations={annotationsByPage.get(pNum) ?? EMPTY_ANNOTATIONS}
                     onDeleteAnnotation={onDeleteAnnotation}
                     registerPageRef={registerPageRef}
                   />
@@ -1152,7 +1168,7 @@ export function PdfReader({
                 shouldRender
                 width={pageWidth}
                 height={pageHeight}
-                annotations={annotations.filter((a) => a.page === page)}
+                annotations={annotationsByPage.get(page) ?? EMPTY_ANNOTATIONS}
                 onDeleteAnnotation={onDeleteAnnotation}
               />
             )}

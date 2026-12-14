@@ -36,7 +36,8 @@ export const PdfPageView = React.memo(function PdfPageView({
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const renderTaskRef = useRef<{ cancel: () => void } | null>(null);
   const textLayerTaskRef = useRef<{ cancel: () => void } | null>(null);
-  const [renderedScale, setRenderedScale] = useState<number>(scale);
+  const lastRenderedDocRef = useRef<PdfDocumentProxy | null>(null);
+  const [renderedScale, setRenderedScale] = useState<number>(0);
   const [pageBaseSize, setPageBaseSize] = useState<{
     width: number;
     height: number;
@@ -50,11 +51,23 @@ export const PdfPageView = React.memo(function PdfPageView({
   // Double-buffered offscreen rendering: keeps the existing canvas visible while
   // the new resolution renders offscreen, then swaps in one synchronous frame (zero blink).
   useEffect(() => {
-    if (!shouldRender) return;
+    if (!shouldRender) {
+      lastRenderedDocRef.current = null;
+      setRenderedScale(0);
+      return;
+    }
+    if (lastRenderedDocRef.current === pdfDoc && renderedScale === scale) {
+      return;
+    }
     let cancelled = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const delay = renderedScale === scale ? 0 : isActivePage ? 140 : 380;
+    const delay =
+      renderedScale === 0 || renderedScale === scale
+        ? 0
+        : isActivePage
+          ? 120
+          : 320;
     const timer = setTimeout(() => {
       const render = async () => {
         const visibleCanvas = canvasRef.current;
@@ -131,16 +144,18 @@ export const PdfPageView = React.memo(function PdfPageView({
           scaleWrapperRef.current.style.transform = '';
           scaleWrapperRef.current.style.willChange = '';
         }
+        lastRenderedDocRef.current = pdfDoc;
         setRenderedScale(scale);
 
         const textLayerEl = textLayerRef.current;
-        if (textLayerEl && isActivePage) {
+        if (textLayerEl) {
           idleTimer = setTimeout(async () => {
             if (cancelled) return;
             textLayerEl.innerHTML = '';
             textLayerEl.style.width = `${Math.floor(viewport.width)}px`;
             textLayerEl.style.height = `${Math.floor(viewport.height)}px`;
             textLayerEl.style.setProperty('--scale-factor', String(scale));
+            textLayerEl.style.setProperty('--total-scale-factor', String(scale));
 
             try {
               const pdfjsLib = await import('pdfjs-dist');
@@ -151,12 +166,17 @@ export const PdfPageView = React.memo(function PdfPageView({
               });
               textLayerTaskRef.current = textLayer;
               await textLayer.render();
+              if (!cancelled) {
+                const endOfContent = document.createElement('div');
+                endOfContent.className = 'endOfContent';
+                textLayerEl.appendChild(endOfContent);
+              }
             } catch (err) {
               if ((err as { name?: string })?.name !== 'AbortException') {
                 console.error('TextLayer render error:', err);
               }
             }
-          }, isActivePage ? 16 : 60);
+          }, isActivePage ? 20 : 120);
         }
       };
 
@@ -170,7 +190,7 @@ export const PdfPageView = React.memo(function PdfPageView({
       renderTaskRef.current?.cancel();
       textLayerTaskRef.current?.cancel();
     };
-  }, [pdfDoc, pageNumber, isActivePage, scale, shouldRender]);
+  }, [pdfDoc, pageNumber, scale, shouldRender]);
 
   // Smooth GPU-composited CSS scale ratio between drawn canvas and target zoom
   const cssScale = renderedScale > 0 ? scale / renderedScale : 1;
@@ -196,11 +216,26 @@ export const PdfPageView = React.memo(function PdfPageView({
             willChange: cssScale !== 1 ? 'transform' : undefined,
           }}
         >
-          <canvas ref={canvasRef} className="block" />
-          <div ref={textLayerRef} className="textLayer" />
+          <canvas ref={canvasRef} className="block select-none" />
+          <div
+            ref={textLayerRef}
+            className="textLayer"
+            onPointerDown={() => {
+              const el = textLayerRef.current;
+              if (!el) return;
+              el.classList.add('selecting');
+              const clearSelecting = () => {
+                el.classList.remove('selecting');
+                window.removeEventListener('pointerup', clearSelecting);
+                window.removeEventListener('pointercancel', clearSelecting);
+              };
+              window.addEventListener('pointerup', clearSelecting, { once: true });
+              window.addEventListener('pointercancel', clearSelecting, { once: true });
+            }}
+          />
         </div>
       ) : (
-        <div className="w-full h-full flex items-center justify-center text-xs text-zinc-400">
+        <div className="w-full h-full flex items-center justify-center text-xs text-zinc-400 select-none">
           Page {pageNumber}
         </div>
       )}
