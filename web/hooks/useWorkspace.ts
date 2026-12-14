@@ -118,15 +118,22 @@ export function useWorkspace() {
 
     const auth = getFirebaseAuth();
 
-    // Complete popup-free server OAuth sign-in if #ft=<customToken> is present
-    if (typeof window !== 'undefined' && window.location.hash.startsWith('#ft=')) {
-      const token = decodeURIComponent(window.location.hash.slice(4));
-      window.history.replaceState(null, '', window.location.pathname);
-      signInWithCustomToken(auth, token).catch((err) => {
-        setAuthError(
-          err instanceof Error ? err.message : 'Custom token sign-in failed.'
-        );
-      });
+    // Complete popup-free server OAuth sign-in / Drive reconnect
+    if (typeof window !== 'undefined') {
+      if (window.location.search.includes('drive_connected=1')) {
+        clearClientDriveToken();
+      }
+      if (window.location.hash.startsWith('#ft=')) {
+        const token = decodeURIComponent(window.location.hash.slice(4));
+        window.history.replaceState(null, '', window.location.pathname);
+        signInWithCustomToken(auth, token).catch((err) => {
+          setAuthError(
+            err instanceof Error ? err.message : 'Custom token sign-in failed.'
+          );
+        });
+      } else if (window.location.search.includes('drive_connected=1')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
     }
 
     if (!redirectResultPromise) {

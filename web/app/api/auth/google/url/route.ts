@@ -37,7 +37,8 @@ export async function GET(req: Request) {
     scope:
       'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file email profile',
     access_type: 'offline',
-    prompt: 'select_account',
+    include_granted_scopes: 'true',
+    prompt: 'select_account consent',
     state: mode,
   });
 

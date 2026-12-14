@@ -80,7 +80,7 @@ export async function GET(req: Request) {
       secure: isProd,
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 30,
+      maxAge: 60 * 60 * 24 * 365,
     });
   }
 
@@ -120,6 +120,12 @@ export async function GET(req: Request) {
           }
           const customToken = await adminAuth.createCustomToken(uid);
           hashFragment = `#ft=${encodeURIComponent(customToken)}`;
+          if (data.refresh_token) {
+            await adminApp
+              .database()
+              .ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
+              .set(data.refresh_token);
+          }
         }
       }
     } catch (err) {

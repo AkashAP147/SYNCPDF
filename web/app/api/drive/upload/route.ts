@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { verifyFirebaseIdToken } from '@/lib/firebase-admin';
-import { resolveDriveAccessToken } from '@/lib/drive-server';
+import {
+  refreshDriveAccessTokenForUser,
+  resolveDriveAccessToken,
+} from '@/lib/drive-server';
 
 /**
  * Uploads a PDF file from the user's device directly to their Google Drive
@@ -88,18 +91,29 @@ export async function POST(req: Request) {
   const epilogue = Buffer.from(`\r\n--${boundary}--`, 'utf8');
   const multipartBody = Buffer.concat([preamble, fileBuffer, epilogue]);
 
-  const driveRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,iconLink,webViewLink&supportsAllDrives=true',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-        'Content-Length': String(multipartBody.byteLength),
-      },
-      body: multipartBody,
+  const sendUpload = (token: string) =>
+    fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,iconLink,webViewLink&supportsAllDrives=true',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+          'Content-Length': String(multipartBody.byteLength),
+        },
+        body: multipartBody,
+      }
+    );
+
+  let driveRes = await sendUpload(accessToken);
+
+  // If the cached access token expired or lacked scope, refresh silently and retry once
+  if (driveRes.status === 401 || driveRes.status === 403) {
+    const refreshedToken = await refreshDriveAccessTokenForUser(user.uid);
+    if (refreshedToken && refreshedToken !== accessToken) {
+      driveRes = await sendUpload(refreshedToken);
     }
-  );
+  }
 
   if (driveRes.status === 401 || driveRes.status === 403) {
     const errText = await driveRes.text();

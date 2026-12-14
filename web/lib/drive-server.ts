@@ -40,6 +40,51 @@ export async function refreshAccessTokenWithRefreshToken(refreshToken: string): 
 }
 
 /**
+ * Forces a refresh using the stored Google Drive refresh token (cookie or RTDB)
+ * and updates DRIVE_ACCESS_COOKIE when possible.
+ */
+export async function refreshDriveAccessTokenForUser(
+  uid: string
+): Promise<string | null> {
+  const cookieStore = await cookies();
+  let refreshToken = cookieStore.get(DRIVE_REFRESH_COOKIE)?.value ?? null;
+  if (!refreshToken) {
+    const adminApp = getFirebaseAdminApp();
+    if (adminApp) {
+      try {
+        const snap = await adminApp
+          .database()
+          .ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
+          .get();
+        refreshToken = snap.val() as string | null;
+      } catch {
+        refreshToken = null;
+      }
+    }
+  }
+
+  if (!refreshToken) return null;
+
+  const refreshed = await refreshAccessTokenWithRefreshToken(refreshToken);
+  if (!refreshed?.accessToken) return null;
+
+  try {
+    const isProd = process.env.NODE_ENV === 'production';
+    cookieStore.set(DRIVE_ACCESS_COOKIE, refreshed.accessToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: Math.max(60, refreshed.expiresIn - 60),
+    });
+  } catch {
+    // Ignore cookie mutation errors in read-only contexts
+  }
+
+  return refreshed.accessToken;
+}
+
+/**
  * Resolves a valid Google Drive OAuth access token for the current request.
  * Priority:
  * 1. Explicit X-Drive-Token header (fresh client OAuth token from GoogleAuthProvider)
@@ -61,24 +106,5 @@ export async function resolveDriveAccessToken(
     return accessCookie;
   }
 
-  let refreshToken = cookieStore.get(DRIVE_REFRESH_COOKIE)?.value ?? null;
-  if (!refreshToken) {
-    const adminApp = getFirebaseAdminApp();
-    if (adminApp) {
-      try {
-        const snap = await adminApp
-          .database()
-          .ref(`syncpdf/users/${uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
-          .get();
-        refreshToken = snap.val() as string | null;
-      } catch {
-        refreshToken = null;
-      }
-    }
-  }
-
-  if (!refreshToken) return null;
-
-  const refreshed = await refreshAccessTokenWithRefreshToken(refreshToken);
-  return refreshed?.accessToken ?? null;
+  return refreshDriveAccessTokenForUser(uid);
 }

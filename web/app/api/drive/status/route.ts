@@ -1,11 +1,26 @@
 import { NextResponse } from 'next/server';
-import { verifyFirebaseIdToken } from '@/lib/firebase-admin';
-import { resolveDriveAccessToken } from '@/lib/drive-server';
+import { cookies } from 'next/headers';
+import { getFirebaseAdminApp, verifyFirebaseIdToken } from '@/lib/firebase-admin';
+import { DRIVE_REFRESH_COOKIE, resolveDriveAccessToken } from '@/lib/drive-server';
 
 export async function GET(req: Request) {
   const user = await verifyFirebaseIdToken(req.headers.get('authorization'));
   if (!user) {
     return NextResponse.json({ connected: false, email: null }, { status: 401 });
+  }
+
+  // Persist server refresh cookie into RTDB for this user so Drive stays connected across sessions
+  const cookieStore = await cookies();
+  const refreshCookie = cookieStore.get(DRIVE_REFRESH_COOKIE)?.value;
+  if (refreshCookie) {
+    const adminApp = getFirebaseAdminApp();
+    if (adminApp) {
+      void adminApp
+        .database()
+        .ref(`syncpdf/users/${user.uid}/connectedAccounts/googleDriveSecrets/refreshToken`)
+        .set(refreshCookie)
+        .catch(() => {});
+    }
   }
 
   const accessToken = await resolveDriveAccessToken(req, user.uid);
