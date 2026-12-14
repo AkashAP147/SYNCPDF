@@ -20,7 +20,6 @@ import {
 import {
   createDriveFolder,
   listDrivePdfs,
-  uploadPdfToDrive,
 } from '@/services/driveClient';
 import { formatBytes } from '@/lib/format';
 
@@ -33,10 +32,11 @@ interface UploadToDriveModalProps {
   workspacesList: WorkspaceSummary[];
   activeWorkspaceId: string;
   onClose: () => void;
-  onUploaded: (
+  onStartUpload: (
+    files: File[],
     targetWorkspaceId: string,
-    uploadedFiles: DriveFileItem[]
-  ) => Promise<void>;
+    parentFolderId: string
+  ) => void;
   onReconnectDrive: () => Promise<void>;
 }
 
@@ -47,7 +47,7 @@ export function UploadToDriveModal({
   workspacesList,
   activeWorkspaceId,
   onClose,
-  onUploaded,
+  onStartUpload,
   onReconnectDrive,
 }: UploadToDriveModalProps) {
   const [targetWorkspaceId, setTargetWorkspaceId] = useState(activeWorkspaceId);
@@ -58,8 +58,6 @@ export function UploadToDriveModal({
   const [loadingFolders, setLoadingFolders] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
 
@@ -140,32 +138,10 @@ export function UploadToDriveModal({
     }
   };
 
-  const handleUpload = async () => {
-    if (files.length === 0 || uploading) return;
-    setUploading(true);
-    setError(null);
-    setAuthRequired(false);
-    const uploaded: DriveFileItem[] = [];
-    try {
-      for (let i = 0; i < files.length; i += 1) {
-        setUploadProgress(
-          `Uploading ${i + 1} of ${files.length}: ${files[i].name}...`
-        );
-        const item = await uploadPdfToDrive(user, files[i], currentFolder.id);
-        uploaded.push(item);
-      }
-      await onUploaded(targetWorkspaceId, uploaded);
-      onClose();
-    } catch (err) {
-      const code = (err as Error & { code?: string }).code;
-      if (code === 'DRIVE_AUTH_REQUIRED') {
-        setAuthRequired(true);
-      }
-      setError(err instanceof Error ? err.message : 'Upload failed.');
-    } finally {
-      setUploading(false);
-      setUploadProgress('');
-    }
+  const handleUpload = () => {
+    if (files.length === 0) return;
+    onStartUpload([...files], targetWorkspaceId, currentFolder.id);
+    onClose();
   };
 
   return (
@@ -333,12 +309,13 @@ export function UploadToDriveModal({
         </div>
 
         <div className="px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
-          <span className="text-xs text-zinc-500 truncate">{uploadProgress}</span>
+          <span className="text-xs text-zinc-500 truncate">
+            Uploads in background
+          </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              disabled={uploading}
               className="px-4 py-2 text-sm rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
             >
               Cancel
@@ -346,15 +323,11 @@ export function UploadToDriveModal({
             <button
               type="button"
               onClick={handleUpload}
-              disabled={uploading || files.length === 0}
+              disabled={files.length === 0}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-xl bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-40 cursor-pointer"
             >
-              {uploading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4" />
-              )}
-              Upload &amp; Add
+              <Upload className="h-4 w-4" />
+              Upload {files.length > 1 ? `${files.length} PDFs` : '& Add'}
             </button>
           </div>
         </div>

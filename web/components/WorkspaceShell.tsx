@@ -19,6 +19,11 @@ import {
   ChevronDown,
   Download,
   Pencil,
+  GripVertical,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AuthScreen } from './AuthScreen';
@@ -30,6 +35,7 @@ import { UploadToDriveModal } from './UploadToDriveModal';
 import { PwaInstallBanner, usePwaInstall } from './PwaInstallBanner';
 import { SyncPdfLogo } from './SyncPdfLogo';
 import { precacheWorkspacePdfs } from '@/lib/pdfCache';
+import { uploadPdfToDrive } from '@/services/driveClient';
 import {
   addAnnotation,
   addBookmark,
@@ -39,11 +45,12 @@ import {
   deleteBookmark,
   openDocumentTab,
   removeDocumentFromWorkspace,
+  reorderDocuments,
   reorderTabs,
   saveReadingProgress,
   updateWorkspaceSettings,
 } from '@/services/syncService';
-import { DriveFileItem, ThemeMode } from '@/types/workspace';
+import { DriveFileItem, ThemeMode, WorkspaceDocument } from '@/types/workspace';
 
 export function WorkspaceShell() {
   const {
@@ -84,6 +91,18 @@ export function WorkspaceShell() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadTask, setUploadTask] = useState<{
+    status: 'uploading' | 'done' | 'error';
+    completedCount: number;
+    totalCount: number;
+    currentName: string;
+    targetWorkspaceId: string;
+    uploadedDocs: WorkspaceDocument[];
+    error?: string;
+    authRequired?: boolean;
+  } | null>(null);
+  const [draggedDocId, setDraggedDocId] = useState<string | null>(null);
+  const [dragOverDocId, setDragOverDocId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [driveMenuOpen, setDriveMenuOpen] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
@@ -176,24 +195,71 @@ export function WorkspaceShell() {
     }
   };
 
-  const handleUploadedToDrive = async (
+  const handleStartBackgroundUpload = (
+    filesToUpload: File[],
     targetWorkspaceId: string,
-    uploadedFiles: DriveFileItem[]
+    parentFolderId: string
   ) => {
-    markLocalAction();
+    if (filesToUpload.length === 0) return;
     const accountId = user.providerData[0]?.uid || user.uid;
-    for (const f of uploadedFiles) {
-      await addDocumentToWorkspace(
-        user.uid,
-        targetWorkspaceId,
-        f,
-        accountId,
-        targetWorkspaceId === activeWorkspaceId ? workspace.documents : {}
-      );
-    }
-    if (targetWorkspaceId !== activeWorkspaceId) {
-      await switchWorkspace(targetWorkspaceId);
-    }
+    setUploadTask({
+      status: 'uploading',
+      completedCount: 0,
+      totalCount: filesToUpload.length,
+      currentName: filesToUpload[0].name,
+      targetWorkspaceId,
+      uploadedDocs: [],
+    });
+
+    void (async () => {
+      const uploadedDocs: WorkspaceDocument[] = [];
+      try {
+        for (let i = 0; i < filesToUpload.length; i += 1) {
+          const f = filesToUpload[i];
+          setUploadTask({
+            status: 'uploading',
+            completedCount: i,
+            totalCount: filesToUpload.length,
+            currentName: f.name,
+            targetWorkspaceId,
+            uploadedDocs: [...uploadedDocs],
+          });
+          const item = await uploadPdfToDrive(user, f, parentFolderId);
+          markLocalAction();
+          const addedDoc = await addDocumentToWorkspace(
+            user.uid,
+            targetWorkspaceId,
+            item,
+            accountId,
+            targetWorkspaceId === activeWorkspaceId ? workspace.documents : {}
+          );
+          uploadedDocs.push(addedDoc);
+        }
+        setUploadTask({
+          status: 'done',
+          completedCount: filesToUpload.length,
+          totalCount: filesToUpload.length,
+          currentName:
+            filesToUpload.length === 1
+              ? filesToUpload[0].name
+              : `${filesToUpload.length} PDFs`,
+          targetWorkspaceId,
+          uploadedDocs,
+        });
+      } catch (err) {
+        const code = (err as Error & { code?: string }).code;
+        setUploadTask({
+          status: 'error',
+          completedCount: uploadedDocs.length,
+          totalCount: filesToUpload.length,
+          currentName: filesToUpload[uploadedDocs.length]?.name || '',
+          targetWorkspaceId,
+          uploadedDocs,
+          error: err instanceof Error ? err.message : 'Upload failed.',
+          authRequired: code === 'DRIVE_AUTH_REQUIRED',
+        });
+      }
+    })();
   };
 
   const handleFilesSelectedForUpload = (files: FileList | File[]) => {
@@ -549,15 +615,59 @@ export function WorkspaceShell() {
                       viewMode === 'reader' &&
                       workspace.activeDocumentId === doc.id;
                     const prog = workspace.readingProgress[doc.id];
+                    const isDropTarget =
+                      dragOverDocId === doc.id && draggedDocId !== doc.id;
                     return (
                       <div
                         key={doc.id}
-                        className={`group flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs transition ${
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedDocId(doc.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', doc.id);
+                        }}
+                        onDragOver={(e) => {
+                          if (!draggedDocId) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverDocId !== doc.id) {
+                            setDragOverDocId(doc.id);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceId =
+                            draggedDocId || e.dataTransfer.getData('text/plain');
+                          setDraggedDocId(null);
+                          setDragOverDocId(null);
+                          if (!sourceId || sourceId === doc.id) return;
+                          const ids = documentsList.map((d) => d.id);
+                          const fromIdx = ids.indexOf(sourceId);
+                          const toIdx = ids.indexOf(doc.id);
+                          if (fromIdx === -1 || toIdx === -1) return;
+                          const [moved] = ids.splice(fromIdx, 1);
+                          ids.splice(toIdx, 0, moved);
+                          markLocalAction();
+                          void reorderDocuments(user.uid, activeWorkspaceId, ids);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedDocId(null);
+                          setDragOverDocId(null);
+                        }}
+                        className={`group flex items-center gap-1.5 px-2 py-2 rounded-xl text-xs transition ${
                           isActive
                             ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
                             : 'hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
+                        } ${isDropTarget ? 'ring-2 ring-indigo-500' : ''} ${
+                          draggedDocId === doc.id ? 'opacity-50' : ''
                         }`}
                       >
+                        <span
+                          title="Drag to reorder"
+                          className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="h-3.5 w-3.5" />
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleOpenDocument(doc.id)}
@@ -582,7 +692,7 @@ export function WorkspaceShell() {
                             )
                           }
                           title="Remove from workspace"
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:text-red-500 cursor-pointer"
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:text-red-500 cursor-pointer shrink-0"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -783,9 +893,97 @@ export function WorkspaceShell() {
           setUploadModalOpen(false);
           setUploadFiles([]);
         }}
-        onUploaded={handleUploadedToDrive}
+        onStartUpload={handleStartBackgroundUpload}
         onReconnectDrive={reconnectDrive}
       />
+
+      {uploadTask && (
+        <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl px-4 py-3 flex items-center gap-3 text-xs">
+          {uploadTask.status === 'uploading' && (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-600 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="font-medium text-zinc-900 dark:text-zinc-100">
+                  Uploading {uploadTask.completedCount + 1} of{' '}
+                  {uploadTask.totalCount}
+                </div>
+                <div className="text-zinc-500 truncate">
+                  {uploadTask.currentName}
+                </div>
+              </div>
+            </>
+          )}
+          {uploadTask.status === 'done' && (
+            <>
+              <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="font-medium text-zinc-900 dark:text-zinc-100">
+                  Uploaded to Drive
+                </div>
+                <div className="text-zinc-500 truncate">
+                  {uploadTask.currentName}
+                </div>
+              </div>
+              {uploadTask.uploadedDocs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetWs = uploadTask.targetWorkspaceId;
+                    const firstDoc = uploadTask.uploadedDocs[0];
+                    setUploadTask(null);
+                    if (targetWs !== activeWorkspaceId) {
+                      await switchWorkspace(targetWs);
+                    }
+                    handleOpenDocument(firstDoc.id);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer"
+                >
+                  View
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setUploadTask(null)}
+                aria-label="Dismiss"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+          {uploadTask.status === 'error' && (
+            <>
+              <AlertCircle className="h-4 w-4 text-red-500 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <div className="font-medium text-red-600 dark:text-red-400">
+                  Upload failed
+                </div>
+                <div className="text-zinc-500 truncate">{uploadTask.error}</div>
+              </div>
+              {uploadTask.authRequired && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadTask(null);
+                    void reconnectDrive();
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-medium shrink-0 cursor-pointer"
+                >
+                  Reconnect
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setUploadTask(null)}
+                aria-label="Dismiss"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

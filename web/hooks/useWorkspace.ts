@@ -491,7 +491,12 @@ export function useWorkspace() {
   }, [workspace.tabs]);
 
   const documentsList = useMemo(() => {
-    return Object.values(workspace.documents).sort((a, b) => b.addedAt - a.addedAt);
+    return Object.values(workspace.documents).sort((a, b) => {
+      const oa = a.order ?? Number.MAX_SAFE_INTEGER;
+      const ob = b.order ?? Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return b.addedAt - a.addedAt;
+    });
   }, [workspace.documents]);
 
   const effectiveUser =

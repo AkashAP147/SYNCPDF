@@ -271,6 +271,20 @@ export function subscribeConnectionState(
   });
 }
 
+export async function reorderDocuments(
+  uid: string,
+  workspaceId: string,
+  orderedDocumentIds: string[]
+): Promise<void> {
+  const db = getFirebaseDb();
+  const base = `${SYNCPDF_ROOT}/${uid}/workspaces/${workspaceId}`;
+  const updates: Record<string, unknown> = {};
+  orderedDocumentIds.forEach((docId, index) => {
+    updates[`${base}/documents/${docId}/order`] = index;
+  });
+  await update(ref(db), updates);
+}
+
 export async function addDocumentToWorkspace(
   uid: string,
   workspaceId: string,

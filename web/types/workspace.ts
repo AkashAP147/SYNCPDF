@@ -25,6 +25,7 @@ export interface WorkspaceDocument {
   modifiedTime: string;
   addedAt: number;
   addedByDeviceId: string;
+  order?: number;
   /** Transient runtime status when checking Drive accessibility */
   accessible?: boolean;
   accessError?: string;
