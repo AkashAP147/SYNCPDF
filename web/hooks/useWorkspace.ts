@@ -99,15 +99,15 @@ export function useWorkspace() {
       return;
     }
 
-    // Hydrate cached user & workspace immediately if starting offline
+    // Hydrate cached user & workspace immediately so offline or slow connections render at once
     if (typeof window !== 'undefined') {
       try {
         const rawUser = window.localStorage.getItem('syncpdf_cached_user');
         if (rawUser) {
           const parsed = JSON.parse(rawUser) as OfflineUserSnapshot;
           setOfflineUser(parsed);
+          setAuthLoading(false);
           if (!navigator.onLine) {
-            setAuthLoading(false);
             setIsOnline(false);
           }
         }
